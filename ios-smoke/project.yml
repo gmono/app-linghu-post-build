@@ -1,0 +1,36 @@
+name: LinghuIphoneSmoke
+options:
+  projectFormat: xcode14_0
+  xcodeVersion: '14.0'
+  deploymentTarget:
+    iOS: '15.0'
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: '5.0'
+    TARGETED_DEVICE_FAMILY: '1'
+targets:
+  SmokeHost:
+    type: application
+    platform: iOS
+    sources: [Host.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.linghu.smoke-host
+  IphoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [IphoneUITests.swift]
+    dependencies:
+      - target: SmokeHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.linghu.smoke-ui-tests
+        TEST_TARGET_NAME: SmokeHost
+schemes:
+  LinghuIphoneSmoke:
+    build:
+      targets:
+        SmokeHost: all
+    test:
+      targets: [IphoneUITests]

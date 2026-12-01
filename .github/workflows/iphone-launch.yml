@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: iphone-launch-${{ github.ref }}
+  group: iphone-launch-${{ github.ref }}-${{ inputs.source_ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +32,12 @@ jobs:
       - name: 校验源码引用
         working-directory: ${{ github.workspace }}
         run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - name: 取得独立原生检查工具
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          show-progress: false
+          path: build-tools
       - uses: actions/checkout@v4
         with:
           repository: gmono/app-linghu-post
@@ -137,6 +143,16 @@ jobs:
           if(fs.existsSync(diagnostics)){const out=path.join(report,'DiagnosticReports');fs.mkdirSync(out,{recursive:true});for(const name of fs.readdirSync(diagnostics))if(/灵狐|LinghuPost/.test(name)&&/\.(ips|crash)$/.test(name))fs.copyFileSync(path.join(diagnostics,name),path.join(out,name));}
           if(!results.filter(r=>r.stage!=='baseline').every(r=>r.aliveAfter45Seconds))throw Error('ASCII 路径版本未通过实际启动检查，不能交付');
           NODE
+      - name: 复用原项目 XCTest 验证 iPhone 原生交互
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          report="$PWD/tmp/iphone-launch"
+          cp ../build-tools/ios-smoke/*.swift ../build-tools/ios-smoke/project.yml "$report/"
+          xcodegen generate --spec "$report/project.yml" --project "$report"
+          node scripts/check-xcode-format.mjs "$report/LinghuIphoneSmoke.xcodeproj/project.pbxproj"
+          xcodebuild test -project "$report/LinghuIphoneSmoke.xcodeproj" -scheme LinghuIphoneSmoke -destination "platform=iOS Simulator,id=$IPHONE_DEVICE" -derivedDataPath "$RUNNER_TEMP/linghu-iphone-ui" -resultBundlePath "$report/UI.xcresult" CODE_SIGN_IDENTITY=- | tee "$report/xctest.log"
+          xcrun xcresulttool export attachments --path "$report/UI.xcresult" --output-path "$report/screenshots"
       - name: 核对冻结工程还原
         if: always()
         run: git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows
