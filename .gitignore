@@ -1,0 +1,18 @@
+# 只跟踪构建定义、说明和辅助脚本；成品通过 Actions artifacts 交付。
+source/
+downloads/
+artifacts/
+tmp/
+node_modules/
+*.ipa
+*.apk
+*.aab
+*.zip
+*.tar.gz
+*.log
+*.p12
+*.mobileprovision
+*.key
+*.pem
+.env*
+.DS_Store

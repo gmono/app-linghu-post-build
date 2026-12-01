@@ -1,0 +1,151 @@
+name: 私有源码检查与 iPhone 构建
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 私有主仓库的 main 或完整提交 SHA
+        type: string
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_REPOSITORY: gmono/app-linghu-post
+  SOURCE_REF: ${{ inputs.source_ref || 'main' }}
+
+jobs:
+  frontend:
+    name: 私有源码前端检查
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: 校验源码引用
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - name: 只读取得私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - name: 固定实际源码提交
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit:git
+      - run: pnpm test
+      - run: pnpm lint
+      - run: pnpm build
+      - name: 保存前端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-${{ steps.source.outputs.sha }}
+          path: source/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  iphone:
+    name: iPhone arm64 未签名 IPA
+    needs: frontend
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: 只读取得已经检查的同一提交
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ needs.frontend.outputs.source_sha }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - name: 校验固定 Xcode 版本
+        run: |
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          version=$(xcodebuild -version)
+          test "${version%%$'\n'*}" = 'Xcode 16.4'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 校验冻结工程格式与 plist
+        run: |
+          node scripts/check-xcode-format.mjs
+          plutil -lint src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj src-tauri/gen/apple/tauronic_iOS/Info.plist
+      - name: 构建 iPhone 真机未签名 IPA
+        run: pnpm exec tauri ios build --ci --no-sign --target aarch64
+      - name: 核对真机架构并整理产物
+        env:
+          SOURCE_SHA: ${{ needs.frontend.outputs.source_sha }}
+          PIPELINE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/check-xcode-format.mjs
+          ipa=$(find src-tauri -type f -name '*.ipa' -print -quit)
+          test -n "$ipa"
+          verify_dir="$RUNNER_TEMP/linghu-iphone-verify"
+          mkdir -p "$verify_dir" tmp/ci-delivery
+          unzip -q "$ipa" -d "$verify_dir"
+          app=$(find "$verify_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          platform=$(/usr/libexec/PlistBuddy -c 'Print DTPlatformName' "$app/Info.plist")
+          test "$platform" = iphoneos
+          lipo -verify_arch arm64 "$app/$executable"
+          cp "$ipa" tmp/ci-delivery/linghu-post-iphone-arm64-unsigned.ipa
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          const file = 'linghu-post-iphone-arm64-unsigned.ipa';
+          const bytes = fs.readFileSync(`tmp/ci-delivery/${file}`);
+          const manifest = { sourceCommit: process.env.SOURCE_SHA, pipelineCommit: process.env.PIPELINE_SHA, target: 'aarch64-apple-ios', signed: false, file, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+          fs.writeFileSync('tmp/ci-delivery/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+          console.log(JSON.stringify(manifest));
+          NODE
+      - name: 保存真机未签名 IPA 与校验清单
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-arm64-unsigned-${{ needs.frontend.outputs.source_sha }}
+          path: source/tmp/ci-delivery/
+          if-no-files-found: error
+          retention-days: 7
