@@ -1,0 +1,150 @@
+name: iPhone 原生启动对照诊断
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 私有源码 main 或完整提交 SHA
+        type: string
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-launch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launch:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      SOURCE_REF: ${{ inputs.source_ref }}
+    defaults:
+      run:
+        working-directory: source
+        shell: bash
+    steps:
+      - name: 校验源码引用
+        working-directory: ${{ github.workspace }}
+        run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 固定 Xcode 与 iPhone 模拟器
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -n 1)" = 'Xcode 16.4'
+          mkdir -p tmp/iphone-launch
+          git rev-parse HEAD > tmp/iphone-launch/source-commit.txt
+          xcrun simctl list devices available -j > tmp/iphone-launch/devices.json
+          device=$(node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const all = JSON.parse(fs.readFileSync('tmp/iphone-launch/devices.json', 'utf8'));
+          const runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-18-5';
+          const choices = (all.devices[runtime] || []).filter(d => d.isAvailable && d.name.includes('iPhone'));
+          const device = choices.find(d => d.name.includes('iPhone 16 Pro')) || choices[0];
+          if (!device) throw Error('缺少 iOS 18.5 iPhone 模拟器，不能以 iPad 或网页替代');
+          console.log(device.udid);
+          NODE
+          )
+          echo "IPHONE_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+      - name: 复用原项目命令编译 iPhone 模拟器应用
+        run: |
+          set -euo pipefail
+          project=src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj
+          backup="$RUNNER_TEMP/linghu-frozen-project.pbxproj"
+          cp "$project" "$backup"
+          trap 'cp "$backup" "$project"' EXIT
+          node scripts/check-xcode-format.mjs
+          # 仅隔离的 CI checkout 临时切换 SDK，结束后逐字节还原；不改冻结工程提交。
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const p='src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj';
+          const text=fs.readFileSync(p,'utf8');
+          if(!text.includes('SDKROOT = iphoneos;')) throw Error('真机 SDK 配置与复用基线不一致');
+          fs.writeFileSync(p,text.replaceAll('SDKROOT = iphoneos;','SDKROOT = iphonesimulator;'));
+          NODE
+          pnpm exec tauri ios build --ci --no-sign --target x86_64
+      - name: 同一程序分别验证中文路径与 ASCII 路径
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import {execFileSync,spawnSync} from 'node:child_process';
+          const report=path.resolve('tmp/iphone-launch');
+          const device=process.env.IPHONE_DEVICE;
+          const run=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',maxBuffer:8*1024*1024});
+          function apps(dir){if(!fs.existsSync(dir))return[];return fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>{const p=path.join(dir,e.name);return e.isDirectory()?(e.name.endsWith('.app')?[p]:apps(p)):[]})}
+          const candidates=apps('src-tauri/gen/apple/build');
+          const app=candidates.find(p=>{try{return run('/usr/libexec/PlistBuddy',['-c','Print DTPlatformName',p+'/Info.plist']).trim()==='iphonesimulator'}catch{return false}});
+          if(!app)throw Error('没有找到实际模拟器应用');
+          const plist=p=>p+'/Info.plist';
+          const get=(p,k)=>run('/usr/libexec/PlistBuddy',['-c','Print '+k,plist(p)]).trim();
+          const bundle=get(app,'CFBundleIdentifier'), executable=get(app,'CFBundleExecutable');
+          run('lipo',[app+'/'+executable,'-verify_arch','x86_64']);
+          const results=[];
+          const pause=ms=>new Promise(r=>setTimeout(r,ms));
+          for(const [stage,ascii,permissions] of [['baseline',false,false],['ascii-only',true,false],['ascii-permissions',true,true]]){
+            const root=path.join(process.env.RUNNER_TEMP,'linghu-'+stage);
+            const copy=path.join(root,ascii?'LinghuPost.app':path.basename(app));
+            fs.mkdirSync(root,{recursive:true});fs.cpSync(app,copy,{recursive:true});
+            if(ascii){fs.renameSync(copy+'/'+executable,copy+'/LinghuPost');for(const k of ['CFBundleExecutable','CFBundleName'])run('/usr/libexec/PlistBuddy',['-c',`Set ${k} LinghuPost`,plist(copy)]);}
+            if(permissions)for(const [k,text] of [['NSMicrophoneUsageDescription','按住说话时使用麦克风采集语音。'],['NSSpeechRecognitionUsageDescription','使用系统语音识别将用户语音转换为文字。']]){
+              const set=spawnSync('/usr/libexec/PlistBuddy',['-c',`Set ${k} ${text}`,plist(copy)]);
+              if(set.status!==0)run('/usr/libexec/PlistBuddy',['-c',`Add ${k} string ${text}`,plist(copy)]);
+            }
+            run('codesign',['--force','--sign','-',copy]);
+            spawnSync('xcrun',['simctl','terminate',device,bundle]);
+            spawnSync('xcrun',['simctl','uninstall',device,bundle]);
+            run('xcrun',['simctl','install',device,copy]);
+            const launched=spawnSync('xcrun',['simctl','launch',device,bundle],{encoding:'utf8'});
+            fs.writeFileSync(path.join(report,stage+'-launch.txt'),(launched.stdout||'')+(launched.stderr||''));
+            const pid=Number((launched.stdout||'').trim().match(/:\s*(\d+)$/)?.[1]);
+            let alive=!!pid;
+            for(let second=0;second<45&&alive;second++){await pause(1000);try{process.kill(pid,0)}catch{alive=false}}
+            spawnSync('xcrun',['simctl','io',device,'screenshot',path.join(report,stage+'.png')]);
+            const logged=spawnSync('xcrun',['simctl','spawn',device,'log','show','--last','2m','--style','compact','--predicate','process == "灵狐发文助手" OR process == "LinghuPost" OR process == "ReportCrash"'],{encoding:'utf8',maxBuffer:8*1024*1024});
+            fs.writeFileSync(path.join(report,stage+'-system.txt'),logged.stdout||logged.stderr||'');
+            results.push({stage,launchExitCode:launched.status,pid:pid||null,aliveAfter45Seconds:alive,executable:get(copy,'CFBundleExecutable'),displayName:get(copy,'CFBundleDisplayName'),permissionsAdded:permissions});
+            fs.writeFileSync(path.join(report,'result.json'),JSON.stringify({host:'GitHub macos-15-intel 原生 iPhone 模拟器 / iOS 18.5',physicalIphoneVerified:false,sourceCommit:fs.readFileSync(path.join(report,'source-commit.txt'),'utf8').trim(),results},null,2));
+            console.log(JSON.stringify(results.at(-1)));
+          }
+          const diagnostics=path.join(process.env.HOME,'Library/Logs/DiagnosticReports');
+          if(fs.existsSync(diagnostics)){const out=path.join(report,'DiagnosticReports');fs.mkdirSync(out,{recursive:true});for(const name of fs.readdirSync(diagnostics))if(/灵狐|LinghuPost/.test(name)&&/\.(ips|crash)$/.test(name))fs.copyFileSync(path.join(diagnostics,name),path.join(out,name));}
+          if(!results.filter(r=>r.stage!=='baseline').every(r=>r.aliveAfter45Seconds))throw Error('ASCII 路径版本未通过实际启动检查，不能交付');
+          NODE
+      - name: 核对冻结工程还原
+        if: always()
+        run: git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows
+      - name: 保存原生启动日志与截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-launch-diagnostics
+          path: source/tmp/iphone-launch/
+          if-no-files-found: warn
+          retention-days: 7
