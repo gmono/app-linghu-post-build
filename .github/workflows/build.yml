@@ -131,7 +131,7 @@ jobs:
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
           platform=$(/usr/libexec/PlistBuddy -c 'Print DTPlatformName' "$app/Info.plist")
           test "$platform" = iphoneos
-          lipo -verify_arch arm64 "$app/$executable"
+          lipo "$app/$executable" -verify_arch arm64
           cp "$ipa" tmp/ci-delivery/linghu-post-iphone-arm64-unsigned.ipa
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
