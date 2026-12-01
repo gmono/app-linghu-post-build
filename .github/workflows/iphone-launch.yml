@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: iphone-launch-${{ github.ref }}-${{ inputs.source_ref }}
