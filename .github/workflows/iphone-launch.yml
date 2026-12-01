@@ -8,6 +8,11 @@ on:
         type: string
         required: true
         default: main
+      simulator_run:
+        description: 复用同源码诊断运行中的模拟器包；留空则编译
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -24,6 +29,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       SOURCE_REF: ${{ inputs.source_ref }}
+      SIMULATOR_RUN: ${{ inputs.simulator_run }}
     defaults:
       run:
         working-directory: source
@@ -31,7 +37,7 @@ jobs:
     steps:
       - name: 校验源码引用
         working-directory: ${{ github.workspace }}
-        run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+        run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] && [[ -z "$SIMULATOR_RUN" || "$SIMULATOR_RUN" =~ ^[0-9]+$ ]]'
       - name: 取得独立原生检查工具
         uses: actions/checkout@v4
         with:
@@ -78,12 +84,14 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
       - name: 复用原项目命令编译 iPhone 模拟器应用
+        if: inputs.simulator_run == ''
         run: |
           set -euo pipefail
           project=src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj
-          backup="$RUNNER_TEMP/linghu-frozen-project.pbxproj"
-          cp "$project" "$backup"
-          trap 'cp "$backup" "$project"' EXIT
+          backup="$RUNNER_TEMP/linghu-frozen-source.tar"
+          git ls-files -z -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows > "$RUNNER_TEMP/linghu-frozen-paths"
+          tar --null -T "$RUNNER_TEMP/linghu-frozen-paths" -cf "$backup"
+          trap 'tar -xf "$backup"' EXIT
           node scripts/check-xcode-format.mjs
           # 仅隔离的 CI checkout 临时切换 SDK，结束后逐字节还原；不改冻结工程提交。
           node --input-type=module <<'NODE'
@@ -93,7 +101,51 @@ jobs:
           if(!text.includes('SDKROOT = iphoneos;')) throw Error('真机 SDK 配置与复用基线不一致');
           fs.writeFileSync(p,text.replaceAll('SDKROOT = iphoneos;','SDKROOT = iphonesimulator;'));
           NODE
-          pnpm exec tauri ios build --ci --no-sign --target x86_64
+          node -e 'require("fs").writeFileSync("tmp/iphone-launch/diagnostic-config.json", JSON.stringify({build:{beforeBuildCommand:"pnpm build && node ../build-tools/ios-smoke/instrument-runtime.mjs dist"}}))'
+          pnpm exec tauri ios build --ci --no-sign --target x86_64 --config "$PWD/tmp/iphone-launch/diagnostic-config.json"
+      - name: 复用已归档的相同源码模拟器程序
+        if: inputs.simulator_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/iphone-launch/simulator
+          gh run download "$SIMULATOR_RUN" --repo gmono/app-linghu-post-build --name iphone-simulator-program --dir tmp/iphone-launch/simulator
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'; import crypto from 'node:crypto'; import {execFileSync} from 'node:child_process';
+          const root='tmp/iphone-launch/simulator'; const m=JSON.parse(fs.readFileSync(root+'/manifest.json'));
+          const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+          if(m.sourceCommit!==sha||m.instrumented!==true||m.file!=='simulator-app.zip')throw Error('模拟器包源码或诊断版本不匹配');
+          if(crypto.createHash('sha256').update(fs.readFileSync(root+'/'+m.file)).digest('hex')!==m.sha256)throw Error('模拟器包哈希不匹配');
+          execFileSync('ditto',['-x','-k',root+'/'+m.file,'src-tauri/gen/apple/build/reused-simulator']);
+          NODE
+      - name: 归档原生模拟器包以便复用
+        if: inputs.simulator_run == ''
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import {execFileSync} from 'node:child_process';
+          function apps(dir){if(!fs.existsSync(dir))return[];return fs.readdirSync(dir,{withFileTypes:true}).flatMap(e=>{const p=path.join(dir,e.name);return e.isDirectory()?(e.name.endsWith('.app')?[p]:apps(p)):[]})}
+          const app=apps('src-tauri/gen/apple/build').find(p=>{try{return execFileSync('/usr/libexec/PlistBuddy',['-c','Print DTPlatformName',p+'/Info.plist'],{encoding:'utf8'}).trim()==='iphonesimulator'}catch{return false}});
+          if(!app)throw Error('没有模拟器程序可归档');
+          const out='tmp/iphone-launch/simulator';fs.mkdirSync(out,{recursive:true});
+          execFileSync('ditto',['-c','-k','--keepParent',app,out+'/simulator-app.zip']);
+          const bytes=fs.readFileSync(out+'/simulator-app.zip');
+          fs.writeFileSync(out+'/manifest.json',JSON.stringify({sourceCommit:fs.readFileSync('tmp/iphone-launch/source-commit.txt','utf8').trim(),instrumented:true,file:'simulator-app.zip',sha256:crypto.createHash('sha256').update(bytes).digest('hex')},null,2));
+          NODE
+      - name: 保存可复用模拟器程序
+        if: inputs.simulator_run == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-simulator-program
+          path: source/tmp/iphone-launch/simulator/
+          if-no-files-found: error
+          retention-days: 7
+      - name: 启动仅监听本机的原生运行日志接收器
+        run: |
+          node ../build-tools/ios-smoke/runtime-sink.mjs "$PWD/tmp/iphone-launch/runtime-events.jsonl" > tmp/iphone-launch/runtime-sink.log 2>&1 &
+          for attempt in {1..30}; do curl --fail --silent http://127.0.0.1:9394/ && exit 0; sleep 1; done
+          exit 1
       - name: 同一程序分别验证中文路径与 ASCII 路径
         run: |
           set -euo pipefail
@@ -152,7 +204,13 @@ jobs:
           xcodegen generate --spec "$report/project.yml" --project "$report"
           node scripts/check-xcode-format.mjs "$report/LinghuIphoneSmoke.xcodeproj/project.pbxproj"
           xcodebuild test -project "$report/LinghuIphoneSmoke.xcodeproj" -scheme LinghuIphoneSmoke -destination "platform=iOS Simulator,id=$IPHONE_DEVICE" -derivedDataPath "$RUNNER_TEMP/linghu-iphone-ui" -resultBundlePath "$report/UI.xcresult" CODE_SIGN_IDENTITY=- | tee "$report/xctest.log"
-          xcrun xcresulttool export attachments --path "$report/UI.xcresult" --output-path "$report/screenshots"
+      - name: 导出原生交互附件
+        if: always()
+        run: |
+          report="$PWD/tmp/iphone-launch"
+          if [[ -d "$report/UI.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$report/UI.xcresult" --output-path "$report/screenshots"
+          fi
       - name: 核对冻结工程还原
         if: always()
         run: git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows
