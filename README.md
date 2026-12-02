@@ -23,3 +23,5 @@ Actions Secret `SOURCE_DEPLOY_KEY` 是仅允许读取主仓库的专用部署密
 - 私有主仓库 `scripts/ios-package/sign-iphone.mjs` 自动执行单版本归档；Android 校验归档后，在主仓库执行 `node scripts/artifacts/retain-current.mjs <当前正式APK绝对路径>`。
 - `downloads/` 仅保留当前正式包所需的 CI 输入；`tmp/` 是临时工作文件，都不能作为正式交付路径。新包发布时同步更新主仓库 currentprogress.md 和交付清单，清除过期的“当前版本”说明。
 - 以上本地目录均已忽略，不提交到本公开仓库；公开内容仍只有构建定义、检查工具和说明。
+
+独立 iPhone 原生检查位于 `ios-smoke/`，由 `iphone-launch.yml` 在 GitHub iPhone 模拟器运行 XCTest。当前新增检查真实 Rust Agent IPC/ACL、系统键盘避让、背景预览稳定、浮窗实际拖动和底栏节点/贴底；通信只连 runner 本机虚拟 Responses，不使用真实模型或用户密钥。诊断观察器及官方 Channel 副本仅加入独立诊断包，正式 IPA 不包含它们。测试代码已加入不等于运行通过，结果见运行日志与私有源码 currentprogress.md。

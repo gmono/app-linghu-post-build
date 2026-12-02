@@ -24,3 +24,56 @@
     if (previous !== serialized) { previous = serialized; report({ type: 'ui-state', ...state }); }
   }, 250);
 })();
+
+// 只在隔离诊断包调用真实 iOS 插件；服务端是本机虚拟 Responses，不接计费模型。
+(async () => {
+  const report = event => fetch('http://127.0.0.1:9394/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ time: Date.now(), path: location.pathname, ...event }) }).catch(() => {});
+  let before;
+  let invoke;
+  const providerId = 'native-diagnostic-only';
+  try {
+    const core = await import('/diagnostic-tauri/core.js');
+    invoke = core.invoke;
+    before = await invoke('plugin:agent|providers', { operation: 'list' });
+    await invoke('plugin:agent|providers', { operation: 'save', value: { id: providerId, name: '原生隔离诊断', endpoint: 'http://127.0.0.1:9394/v1', apiKey: 'native-diagnostic-only', model: 'virtual-native-wk', reasoningEffort: 'low' } });
+    const events = [];
+    const channel = new core.Channel(event => events.push(event));
+    await invoke('plugin:agent|respond', { requestId: crypto.randomUUID(), request: { providerId, instructions: '只检查本机虚拟 Responses 流', input: [{ role: 'user', content: '原生流检查' }], tools: [] }, onEvent: channel });
+    const until = Date.now() + 4000;
+    while (!events.some(event => event.type === 'completed') && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 30));
+    const kinds = events.map(event => event.type);
+    const success = ['thinking_delta', 'text_delta', 'completed'].every(kind => kinds.includes(kind));
+    await report({ type: 'native-agent', success, eventTypes: kinds, existingProviderCount: before.providers.length });
+  } catch (error) { await report({ type: 'native-agent', success: false, message: String(error) }); }
+  finally {
+    if (invoke && before) {
+      await invoke('plugin:agent|providers', { operation: 'remove', value: { id: providerId } }).catch(() => {});
+      if (before.activeProviderId) await invoke('plugin:agent|providers', { operation: 'select', value: { id: before.activeProviderId } }).catch(() => {});
+    }
+  }
+  let baseline, previous = '', savedTab;
+  setInterval(() => {
+    const app = document.querySelector('.app-layout-portrait');
+    if (!app) { savedTab = undefined; return; }
+    const visible = selector => [...document.querySelectorAll(selector)].find(node => !node.closest('.ion-page-hidden') && node.getBoundingClientRect().width > 0);
+    const tab = document.querySelector('ion-tab-bar');
+    if (savedTab && tab !== savedTab) report({ type: 'layout-error', reason: '手机导航期间重建了 TabBar' });
+    if (tab) savedTab = tab;
+    if (/^\/(home|me)$/.test(location.pathname) && visible('ion-tab-bar')) {
+      const bar = tab.getBoundingClientRect();
+      if (Math.abs(bar.bottom - innerHeight) > 1) report({ type: 'layout-error', reason: '底栏没有贴合 WebView 底部', bottom: bar.bottom, height: innerHeight });
+    }
+    const editor = visible('.mobile-editor'), preview = visible('.mobile-preview');
+    if (!editor || !preview) { baseline = undefined; return; }
+    const bounds = preview.getBoundingClientRect();
+    const open = app.dataset.keyboard === 'open';
+    if (!open) baseline = { path: location.pathname, mode: editor.dataset.mode, width: bounds.width, height: bounds.height };
+    let input = document.activeElement;
+    while (input?.shadowRoot?.activeElement) input = input.shadowRoot.activeElement;
+    const rect = input?.getBoundingClientRect();
+    const viewport = visualViewport;
+    const state = { type: 'keyboard', open, mode: editor.dataset.mode, layoutHeight: innerHeight, visibleHeight: viewport.height, inputVisible: !!rect && rect.top >= viewport.offsetTop - 1 && rect.bottom <= viewport.offsetTop + viewport.height + 1, previewStable: !!baseline && baseline.path === location.pathname && baseline.mode === editor.dataset.mode && Math.abs(baseline.width - bounds.width) < 1 && Math.abs(baseline.height - bounds.height) < 1 };
+    const serialized = JSON.stringify(state);
+    if (serialized !== previous) { previous = serialized; report(state); }
+  }, 120);
+})();
