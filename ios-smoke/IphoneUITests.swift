@@ -50,18 +50,18 @@ final class IphoneUITests: XCTestCase {
             // 切换语音入口关闭键盘，不调用系统识别或伪造语音结果。
             app.buttons["切换按住说话"].firstMatch.tap()
             app.buttons["切换文字输入"].firstMatch.tap()
-            let chat = app.buttons["切换为对话主界面"].firstMatch
-            ready(chat, "切换为对话主界面")
+            let chat = app.buttons["最大化对话"].firstMatch
+            ready(chat, "面板内最大化对话")
             chat.tap()
             let maximize = app.buttons["最大化预览"].firstMatch
             ready(maximize, "悬浮预览最大化")
             let drag = app.buttons["拖动预览浮窗"].firstMatch
-            ready(drag, "浮窗拖动把手")
+            ready(drag, "整个悬浮预览拖动面")
             let beforeDrag = maximize.frame
             let start = drag.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let end = start.withOffset(CGVector(dx: -60, dy: -90))
+            let end = start.withOffset(CGVector(dx: -220, dy: -90))
             start.press(forDuration: 0.1, thenDragTo: end)
-            XCTAssertLessThan(maximize.frame.minX, beforeDrag.minX - 20, "浮窗未随实际拖动横向移动")
+            XCTAssertLessThan(maximize.frame.minX, beforeDrag.minX - 80, "浮窗未贴靠左侧屏幕边缘")
             XCTAssertLessThan(maximize.frame.minY, beforeDrag.minY - 20, "浮窗未随实际拖动纵向移动")
             input.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
@@ -74,6 +74,7 @@ final class IphoneUITests: XCTestCase {
             app.buttons["切换文字输入"].firstMatch.tap()
             capture(app, "对话与悬浮预览-" + label)
             maximize.tap()
+            ready(app.buttons["关闭对话面板"].firstMatch, "返回对话浮层")
             let voice = app.buttons["切换按住说话"].firstMatch
             ready(voice, "语音入口")
             voice.tap()
@@ -87,12 +88,7 @@ final class IphoneUITests: XCTestCase {
         }
         waitForDiagnostic("手机底栏与键盘布局检查") { ($0["layoutErrors"] as? [Any])?.isEmpty == true }
         capture(app, "完成三类项目往返")
-        XCUIDevice.shared.orientation = .landscapeLeft
-        ready(app.buttons["新建HTML项目"].firstMatch, "横屏独立创建入口")
-        XCTAssertFalse(app.buttons["切换为对话主界面"].exists)
-        capture(app, "独立宽屏布局")
-        XCUIDevice.shared.orientation = .portrait
-        ready(app.buttons["新建HTML项目"].firstMatch, "恢复手机布局")
+        // 冻结的 iPhone plist 仅声明竖屏，不把无法实际旋转的模拟器截图称为横屏验收。
     }
 
     private func waitForDiagnostic(_ name: String, check: @escaping ([String: Any]) -> Bool) {

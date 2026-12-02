@@ -25,3 +25,5 @@ Actions Secret `SOURCE_DEPLOY_KEY` 是仅允许读取主仓库的专用部署密
 - 以上本地目录均已忽略，不提交到本公开仓库；公开内容仍只有构建定义、检查工具和说明。
 
 独立 iPhone 原生检查位于 `ios-smoke/`，由 `iphone-launch.yml` 在 GitHub iPhone 模拟器运行 XCTest。当前新增检查真实 Rust Agent IPC/ACL、系统键盘避让、背景预览稳定、浮窗实际拖动和底栏节点/贴底；通信只连 runner 本机虚拟 Responses，不使用真实模型或用户密钥。诊断观察器及官方 Channel 副本仅加入独立诊断包，正式 IPA 不包含它们。测试代码已加入不等于运行通过，结果见运行日志与私有源码 currentprogress.md。
+
+当前手机交互检查覆盖：右上角聊天按钮展开/收起、面板内最大化对话、整体拖动悬浮预览并贴边、最大化返回。独立诊断任务时限120分钟，保留完整编译及原生结果；超时取消不能算检查通过。冻结的iPhone plist只声明竖屏，不把无法旋转的截图称为iPhone横屏验收。

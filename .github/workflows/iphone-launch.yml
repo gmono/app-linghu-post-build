@@ -26,7 +26,7 @@ jobs:
   launch:
     if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       SOURCE_REF: ${{ inputs.source_ref }}
