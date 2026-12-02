@@ -15,3 +15,11 @@
 Actions Secret `SOURCE_DEPLOY_KEY` 是仅允许读取主仓库的专用部署密钥，不是用户的 GitHub 登录凭据。只接受主仓库 `main` 或完整提交 SHA，不启用外部 PR 触发，不持久化 checkout 凭据。
 
 本仓库不保存源码、证书、描述文件、密码、API key 或成品文件。iPhone 签名材料留在本机；现有 Apple 工程、Xcode 14 工程格式和原有 iOS workflow 不改写。
+
+## 本地 out 目录规范
+
+- `artifacts/` 是唯一正式交付目录，每个平台、架构只保留一个当前正式版本，不能同时保留多个“最终版”。当前分组为 `ios/` 的 iPhone arm64 IPA 和 `android/` 的 Android arm64 APK。
+- 新包先完成构建、签名及同名 JSON 的源码提交、字节数、SHA-256 校验，成功后才删除同组旧包及 JSON、idsig 等附属文件；失败时保留原来的可用版本。不清理其他架构、证书或有效构建缓存。
+- 私有主仓库 `scripts/ios-package/sign-iphone.mjs` 自动执行单版本归档；Android 校验归档后，在主仓库执行 `node scripts/artifacts/retain-current.mjs <当前正式APK绝对路径>`。
+- `downloads/` 仅保留当前正式包所需的 CI 输入；`tmp/` 是临时工作文件，都不能作为正式交付路径。新包发布时同步更新主仓库 currentprogress.md 和交付清单，清除过期的“当前版本”说明。
+- 以上本地目录均已忽略，不提交到本公开仓库；公开内容仍只有构建定义、检查工具和说明。
