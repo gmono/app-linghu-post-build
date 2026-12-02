@@ -14,10 +14,12 @@ final class IphoneUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication(bundleIdentifier: "com.linghu.post")
         inspectedApp = app
+        let launchTime = Date().timeIntervalSince1970 * 1000
         app.launch()
         // 真正调用 iOS Rust 插件并接收本机虚拟 Responses 的 thinking/text/completed。
         waitForDiagnostic("iOS Agent 配置与流式权限") { value in
-            (value["agent"] as? [String: Any])?["success"] as? Bool == true
+            guard let agent = value["agent"] as? [String: Any] else { return false }
+            return agent["success"] as? Bool == true && (agent["time"] as? Double ?? 0) >= launchTime
         }
         for (index, label) in ["新建HTML项目", "新建模板项目", "新建直接绘图"].enumerated() {
             let create = app.buttons[label].firstMatch
@@ -61,6 +63,15 @@ final class IphoneUITests: XCTestCase {
             start.press(forDuration: 0.1, thenDragTo: end)
             XCTAssertLessThan(maximize.frame.minX, beforeDrag.minX - 20, "浮窗未随实际拖动横向移动")
             XCTAssertLessThan(maximize.frame.minY, beforeDrag.minY - 20, "浮窗未随实际拖动纵向移动")
+            input.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+            let floatingReady = expectation(for: NSPredicate { _, _ in
+                maximize.frame.maxY <= app.keyboards.firstMatch.frame.minY
+            }, evaluatedWith: maximize)
+            XCTAssertEqual(XCTWaiter.wait(for: [floatingReady], timeout: 10), .completed, "键盘挡住了悬浮预览的操作栏")
+            capture(app, "对话主界面系统键盘-" + label)
+            app.buttons["切换按住说话"].firstMatch.tap()
+            app.buttons["切换文字输入"].firstMatch.tap()
             capture(app, "对话与悬浮预览-" + label)
             maximize.tap()
             let voice = app.buttons["切换按住说话"].firstMatch
@@ -76,6 +87,12 @@ final class IphoneUITests: XCTestCase {
         }
         waitForDiagnostic("手机底栏与键盘布局检查") { ($0["layoutErrors"] as? [Any])?.isEmpty == true }
         capture(app, "完成三类项目往返")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        ready(app.buttons["新建HTML项目"].firstMatch, "横屏独立创建入口")
+        XCTAssertFalse(app.buttons["切换为对话主界面"].exists)
+        capture(app, "独立宽屏布局")
+        XCUIDevice.shared.orientation = .portrait
+        ready(app.buttons["新建HTML项目"].firstMatch, "恢复手机布局")
     }
 
     private func waitForDiagnostic(_ name: String, check: @escaping ([String: Any]) -> Bool) {
