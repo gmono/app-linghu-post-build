@@ -48,8 +48,8 @@ final class IphoneUITests: XCTestCase {
             waitForDiagnostic("键盘避让与全屏预览稳定") { ($0["keyboardPaths"] as? [String])?.count == index + 1 }
             capture(app, "系统键盘-" + label)
             // 切换语音入口关闭键盘，不调用系统识别或伪造语音结果。
-            app.buttons["切换按住说话"].firstMatch.tap()
-            app.buttons["切换文字输入"].firstMatch.tap()
+            tapWhenReady(app.buttons["切换按住说话"].firstMatch, "键盘切换语音入口")
+            tapWhenReady(app.buttons["切换文字输入"].firstMatch, "键盘收起后恢复文字输入")
             let chat = app.buttons["最大化对话"].firstMatch
             ready(chat, "面板内最大化对话")
             chat.tap()
@@ -70,8 +70,8 @@ final class IphoneUITests: XCTestCase {
             }, evaluatedWith: maximize)
             XCTAssertEqual(XCTWaiter.wait(for: [floatingReady], timeout: 10), .completed, "键盘挡住了悬浮预览的操作栏")
             capture(app, "对话主界面系统键盘-" + label)
-            app.buttons["切换按住说话"].firstMatch.tap()
-            app.buttons["切换文字输入"].firstMatch.tap()
+            tapWhenReady(app.buttons["切换按住说话"].firstMatch, "全屏对话切换语音入口")
+            tapWhenReady(app.buttons["切换文字输入"].firstMatch, "全屏对话恢复文字输入")
             capture(app, "对话与悬浮预览-" + label)
             maximize.tap()
             ready(app.buttons["关闭对话面板"].firstMatch, "返回对话浮层")
@@ -80,7 +80,7 @@ final class IphoneUITests: XCTestCase {
             voice.tap()
             ready(app.buttons["按住说话"].firstMatch, "按住说话按钮")
             // 只验证入口，不以模拟器入口检查冒充物理手机系统转写通过。
-            app.buttons["切换文字输入"].firstMatch.tap()
+            tapWhenReady(app.buttons["切换文字输入"].firstMatch, "浮层恢复文字输入")
             ready(back, "返回首页")
             back.tap()
             ready(app.buttons["新建HTML项目"].firstMatch, "返回后的创建入口")
@@ -105,6 +105,12 @@ final class IphoneUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.2)
         }
         XCTFail("原生运行证据未通过：" + name)
+    }
+
+    private func tapWhenReady(_ element: XCUIElement, _ name: String) {
+        // WebKit 在布局/输入模式转换后异步更新可访问树；逐个等待目标按钮可交互。
+        ready(element, name)
+        element.tap()
     }
 
     private func ready(_ element: XCUIElement, _ name: String) {
