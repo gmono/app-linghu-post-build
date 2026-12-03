@@ -56,6 +56,7 @@ final class IphoneUITests: XCTestCase {
             waitForDiagnostic("键盘避让与全屏预览稳定") { ($0["keyboardPaths"] as? [String])?.count == index + 1 }
             capture(app, "系统键盘-" + label)
             // 切换语音入口关闭键盘，不调用系统识别或伪造语音结果。
+            beginKeyboardDismissal("preview")
             tapWhenReady(app.buttons["切换按住说话"].firstMatch, "键盘切换语音入口")
             tapWhenReady(app.buttons["切换文字输入"].firstMatch, "键盘收起后恢复文字输入")
             let chat = app.buttons["最大化对话"].firstMatch
@@ -79,6 +80,7 @@ final class IphoneUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [floatingReady], timeout: 10), .completed, "键盘挡住了悬浮预览的操作栏")
             waitForDiagnostic("两种模式键盘响应均不缩放预览") { ($0["keyboardCases"] as? [String])?.count == (index + 1) * 2 }
             capture(app, "对话主界面系统键盘-" + label)
+            beginKeyboardDismissal("chat")
             tapWhenReady(app.buttons["切换按住说话"].firstMatch, "全屏对话切换语音入口")
             tapWhenReady(app.buttons["切换文字输入"].firstMatch, "全屏对话恢复文字输入")
             capture(app, "对话与悬浮预览-" + label)
@@ -98,6 +100,23 @@ final class IphoneUITests: XCTestCase {
         waitForDiagnostic("手机底栏与键盘布局检查") { ($0["layoutErrors"] as? [Any])?.isEmpty == true }
         capture(app, "完成三类项目往返")
         // 冻结的 iPhone plist 仅声明竖屏，不把无法实际旋转的模拟器截图称为横屏验收。
+    }
+
+    private func beginKeyboardDismissal(_ mode: String) {
+        let done = expectation(description: "记录主动收键盘阶段")
+        var accepted = false
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:9394/events")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try! JSONSerialization.data(withJSONObject: ["type": "native-keyboard-dismissal", "mode": mode])
+        request.timeoutInterval = 3
+        let task = URLSession.shared.dataTask(with: request) { _, response, _ in
+            accepted = (response as? HTTPURLResponse)?.statusCode == 204
+            done.fulfill()
+        }
+        task.resume()
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 4), .completed)
+        XCTAssertTrue(accepted, "只有键盘持续稳定通过后才能主动结束输入阶段")
     }
 
     private func waitForDiagnostic(_ name: String, check: @escaping ([String: Any]) -> Bool) {

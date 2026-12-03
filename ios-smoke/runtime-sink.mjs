@@ -1,9 +1,11 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import { KeyboardStatus } from './keyboard-status.mjs';
 
 const destination = process.argv[2];
 if (!destination) throw Error('缺少诊断日志路径');
 const status = { agent: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
+const keyboard = new KeyboardStatus(status);
 http.createServer((request, response) => {
   response.setHeader('Access-Control-Allow-Origin', '*');
   response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -27,19 +29,14 @@ http.createServer((request, response) => {
         }, 120);
         return;
       }
+      if (value.type === 'native-keyboard-dismissal') {
+        if (!keyboard.beginDismissal(value.mode)) { response.writeHead(409); response.end(); return; }
+        value.path = keyboard.latest.path;
+        value.time = Date.now();
+      }
       fs.appendFileSync(destination, JSON.stringify(value) + '\n');
       if (value.type === 'native-agent') status.agent = value;
-      if (value.type === 'keyboard' && value.open) {
-        const key=value.path+'|'+value.mode;
-        if (value.inputVisible && value.previewStable && value.keyboardSettled) {
-          if (!status.keyboardPaths.includes(value.path)) status.keyboardPaths.push(value.path);
-          if (!status.keyboardCases.includes(key)) status.keyboardCases.push(key);
-        } else if (!value.inputVisible || !value.previewStable) {
-          status.keyboardCases = status.keyboardCases.filter(value => value !== key);
-          if (!status.keyboardCases.some(key => key.startsWith(value.path+'|'))) status.keyboardPaths = status.keyboardPaths.filter(path => path !== value.path);
-        }
-        status.keyboard = status.keyboardCases.length > 0;
-      }
+      keyboard.observe(value);
       if (value.type === 'layout-error') status.layoutErrors.push(value);
       response.writeHead(204);
     }
