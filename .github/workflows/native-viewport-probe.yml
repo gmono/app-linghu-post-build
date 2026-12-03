@@ -7,7 +7,7 @@ on:
         required: true
         default: '47117658437'
       probe_mode:
-        description: viewport声明与inset切换，或公开UIKit布局对照
+        description: viewport声明、layout原生布局或html宿主尺寸声明对照
         required: true
         default: 'viewport'
 permissions:
@@ -29,7 +29,7 @@ jobs:
       - name: 取回复用程序，不重新编译应用
         run: |
           [[ "$PROGRAM_RUN" =~ ^[0-9]+$ ]]
-          [[ "$PROBE_MODE" == viewport || "$PROBE_MODE" == layout ]]
+          [[ "$PROBE_MODE" == viewport || "$PROBE_MODE" == layout || "$PROBE_MODE" == html ]]
           mkdir -p tmp/program tmp/app tmp/result
           until gh run download "$PROGRAM_RUN" --repo gmono/app-linghu-post-build --name iphone-simulator-program --dir tmp/program; do sleep 5; done
           shasum -a 256 tmp/program/simulator-app.zip > tmp/result/program.sha256

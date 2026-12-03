@@ -54,6 +54,26 @@ static void nativeLayoutControl(WKWebView *web) {
     });});
   });
 }
+static void htmlViewportControl(WKWebView *web) {
+  sampleThen(web,@"html-baseline",^{
+    // 使用已授权的Tauri窗口查询取得真实宿主尺寸，不把屏幕尺寸冒充可调整窗口尺寸。
+    [web callAsyncJavaScript:@"const invoke=window.__TAURI_INTERNALS__.invoke;const label=window.__TAURI_INTERNALS__.metadata.currentWindow.label;const [size,scale]=await Promise.all([invoke('plugin:window|outer_size',{label}),invoke('plugin:window|scale_factor',{label})]);const height=Math.round(size.height/scale);const m=document.querySelector('meta[name=viewport]');window.__probeViewport=m.content;window.__probeFullViewport=m.content+', height='+height;m.content=window.__probeFullViewport;return {size,scale,height}" arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value,NSError *error){
+      [events addObject:@{@"stage":@"html-host-size-source",@"result":value?:error.localizedDescription?:@"无回执"}];save();
+      if(error)return;
+      after(3,^{sampleThen(web,@"html-native-height",^{
+        after(8,^{sampleThen(web,@"html-native-height-stable",^{
+          [web evaluateJavaScript:@"document.querySelector('meta[name=viewport]').content=window.__probeViewport" completionHandler:^(id value,NSError *error){
+            after(3,^{sampleThen(web,@"html-original-restored",^{
+              [web evaluateJavaScript:@"document.querySelector('meta[name=viewport]').content=window.__probeFullViewport" completionHandler:^(id value,NSError *error){
+                after(3,^{sample(web,@"html-native-height-reapplied");});
+              }];
+            });});
+          }];
+        });});
+      });});
+    }];
+  });
+}
 static void ready(WKWebView *web, int attempt, dispatch_block_t block) {
   [web evaluateJavaScript:@"document.readyState==='complete'&&!!document.querySelector('ion-tab-bar')" completionHandler:^(id value,NSError *error){
     if([value boolValue]) after(2,block);
@@ -75,6 +95,7 @@ __attribute__((constructor)) static void start(void) {
     for(WKWebView *web in views){
       ready(web,0,^{
         if([NSProcessInfo.processInfo.environment[@"LINGHU_VIEWPORT_PROBE"] isEqualToString:@"layout"]){nativeLayoutControl(web);return;}
+        if([NSProcessInfo.processInfo.environment[@"LINGHU_VIEWPORT_PROBE"] isEqualToString:@"html"]){htmlViewportControl(web);return;}
         sampleThen(web,@"baseline-ready",^{
           // 仅隔离诊断副本改变标准HTML声明；保留原WryWebView、IPC和原生安全区。
           [web evaluateJavaScript:@"(()=>{const m=document.querySelector('meta[name=viewport]');window.__probeViewport=m.content;m.content+=', height=device-height';return m.content})()" completionHandler:^(id value,NSError *error){
