@@ -25,6 +25,9 @@ final class IphoneUITests: XCTestCase {
             let create = app.buttons[label].firstMatch
             ready(create, label)
             let bounds = app.frame
+            let home = app.buttons["首页"].firstMatch
+            ready(home, "首页底栏")
+            XCTAssertGreaterThanOrEqual(home.frame.maxY, bounds.maxY - 48, "首页底栏没有到达整屏底部安全区")
             XCTAssertTrue(bounds.contains(create.frame), "创建入口超出屏幕")
             XCTAssertGreaterThanOrEqual(create.frame.height, 44)
             capture(app, "首页-" + label)
@@ -69,6 +72,7 @@ final class IphoneUITests: XCTestCase {
                 maximize.frame.maxY <= app.keyboards.firstMatch.frame.minY
             }, evaluatedWith: maximize)
             XCTAssertEqual(XCTWaiter.wait(for: [floatingReady], timeout: 10), .completed, "键盘挡住了悬浮预览的操作栏")
+            waitForDiagnostic("两种模式键盘响应均不缩放预览") { ($0["keyboardCases"] as? [String])?.count == (index + 1) * 2 }
             capture(app, "对话主界面系统键盘-" + label)
             tapWhenReady(app.buttons["切换按住说话"].firstMatch, "全屏对话切换语音入口")
             tapWhenReady(app.buttons["切换文字输入"].firstMatch, "全屏对话恢复文字输入")

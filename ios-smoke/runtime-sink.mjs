@@ -3,7 +3,7 @@ import fs from 'node:fs';
 
 const destination = process.argv[2];
 if (!destination) throw Error('缺少诊断日志路径');
-const status = { agent: null, keyboard: false, keyboardPaths: [], layoutErrors: [] };
+const status = { agent: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
 http.createServer((request, response) => {
   response.setHeader('Access-Control-Allow-Origin', '*');
   response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -29,7 +29,7 @@ http.createServer((request, response) => {
       }
       fs.appendFileSync(destination, JSON.stringify(value) + '\n');
       if (value.type === 'native-agent') status.agent = value;
-      if (value.type === 'keyboard' && value.open && value.inputVisible && value.previewStable) { status.keyboard = true; if (!status.keyboardPaths.includes(value.path)) status.keyboardPaths.push(value.path); }
+      if (value.type === 'keyboard' && value.open && value.inputVisible && value.previewStable) { status.keyboard = true; if (!status.keyboardPaths.includes(value.path)) status.keyboardPaths.push(value.path); const key=value.path+'|'+value.mode;if(!status.keyboardCases.includes(key))status.keyboardCases.push(key); }
       if (value.type === 'layout-error') status.layoutErrors.push(value);
       response.writeHead(204);
     }

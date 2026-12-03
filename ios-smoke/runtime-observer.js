@@ -17,10 +17,19 @@
     };
   }
   report({ type: 'capabilities', secure: isSecureContext, uuid: typeof crypto.randomUUID, origin: location.origin });
+  setTimeout(() => {
+    const units = {};
+    for (const unit of ['vh', 'svh', 'lvh', 'dvh']) {
+      const probe = document.createElement('div');
+      probe.style.cssText = `position:absolute;top:0;left:0;width:0;height:100${unit};visibility:hidden;pointer-events:none`;
+      document.body.append(probe); units[unit] = probe.getBoundingClientRect().height; probe.remove();
+    }
+    report({type:'host-geometry',units,htmlHeight:document.documentElement.clientHeight,bodyHeight:document.body.clientHeight,screenHeight:screen.height,innerHeight});
+  }, 1500);
   let previous = '';
   setInterval(() => {
     const app = document.querySelector('ion-app'), root = document.getElementById('root');
-    const state = { path: location.pathname, layout: document.querySelector('[data-app-entry]')?.getAttribute('data-app-entry'), editor: !!document.querySelector('.mobile-editor'), htmlProjects: document.querySelectorAll('.project-list-item').length, viewport: { innerHeight, rootHeight: root?.clientHeight, appHeight: app?.clientHeight, screenHeight: screen.height, visibleHeight: visualViewport?.height }, background: app ? getComputedStyle(app).getPropertyValue('--ion-background-color').trim() : '' };
+    const state = { path: location.pathname, layout: document.querySelector('[data-app-entry]')?.getAttribute('data-app-entry'), editor: !!document.querySelector('.mobile-editor'), htmlProjects: document.querySelectorAll('.project-list-item').length, viewport: { innerHeight, rootHeight: root?.clientHeight, appHeight: app?.clientHeight, screenHeight: screen.height, visibleHeight: visualViewport?.height, visibleTop:visualViewport?.offsetTop }, background: app ? getComputedStyle(app).getPropertyValue('--ion-background-color').trim() : '' };
     const serialized = JSON.stringify(state);
     if (previous !== serialized) { previous = serialized; report({ type: 'ui-state', ...state }); }
   }, 250);
@@ -71,19 +80,21 @@
       const bar = tab.getBoundingClientRect();
       const height = document.getElementById('root')?.clientHeight ?? innerHeight;
       if (Math.abs(bar.bottom - height) > 1) report({ type: 'layout-error', reason: '底栏没有贴合完整宿主底部', bottom: bar.bottom, height, innerHeight });
+      if (Math.abs(height - screen.height) > 1) report({ type: 'layout-error', reason: 'iPhone根容器自身没有填满整屏', height, screenHeight:screen.height, innerHeight });
     }
     const editor = visible('.mobile-editor'), preview = visible('.mobile-preview');
     if (!editor || !preview) { baseline = undefined; return; }
     const panel = visible('.mobile-conversation');
     if (editor.dataset.panel === 'expanded' && panel && getComputedStyle(panel).backgroundColor === 'rgba(0, 0, 0, 0)') report({ type:'layout-error', reason:'对话面板背景透明' });
     const bounds = preview.getBoundingClientRect();
-    const open = app.dataset.keyboard === 'open';
-    if (!open) baseline = { path: location.pathname, mode: editor.dataset.mode, width: bounds.width, height: bounds.height };
+    const open = panel?.dataset.keyboard === 'open';
+    const page = editor.getBoundingClientRect(),navigation=visible('.mobile-editor-navigation')?.getBoundingClientRect();
+    if (!open) baseline = { path: location.pathname, mode: editor.dataset.mode, width: bounds.width, height: bounds.height,pageTop:page.top,pageHeight:page.height,navigationTop:navigation?.top };
     let input = document.activeElement;
     while (input?.shadowRoot?.activeElement) input = input.shadowRoot.activeElement;
     const rect = input?.getBoundingClientRect();
     const viewport = visualViewport;
-    const state = { type: 'keyboard', open, mode: editor.dataset.mode, layoutHeight: innerHeight, visibleHeight: viewport.height, inputVisible: !!rect && rect.top >= viewport.offsetTop - 1 && rect.bottom <= viewport.offsetTop + viewport.height + 1, previewStable: !!baseline && baseline.path === location.pathname && baseline.mode === editor.dataset.mode && Math.abs(baseline.width - bounds.width) < 1 && Math.abs(baseline.height - bounds.height) < 1 };
+    const state = { type: 'keyboard', open, mode: editor.dataset.mode, layoutHeight: innerHeight, rootHeight:document.getElementById('root')?.clientHeight,pageHeight:page.height,pageTop:page.top,navigationTop:navigation?.top,visibleHeight: viewport.height, inputVisible: !!rect && rect.top >= viewport.offsetTop - 1 && rect.bottom <= viewport.offsetTop + viewport.height + 1, previewStable: !!baseline && baseline.path === location.pathname && baseline.mode === editor.dataset.mode && Math.abs(baseline.width - bounds.width) < 1 && Math.abs(baseline.height - bounds.height) < 1 && Math.abs(baseline.pageTop-page.top)<1 && Math.abs(baseline.pageHeight-page.height)<1 && Math.abs(baseline.navigationTop-navigation?.top)<1 };
     const serialized = JSON.stringify(state);
     if (serialized !== previous) { previous = serialized; report(state); }
   }, 120);
