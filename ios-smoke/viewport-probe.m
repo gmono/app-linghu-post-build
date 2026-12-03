@@ -28,6 +28,29 @@ static void sampleThen(WKWebView *web, NSString *stage, dispatch_block_t complet
 }
 static void sample(WKWebView *web, NSString *stage) { sampleThen(web,stage,nil); }
 static void after(double seconds, dispatch_block_t block) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(seconds*NSEC_PER_SEC)),dispatch_get_main_queue(),block); }
+static void nativeLayoutControl(WKWebView *web) {
+  sampleThen(web,@"layout-baseline",^{
+    CGRect original=web.frame, changed=original;changed.size.height+=1;
+    web.frame=changed;[web setNeedsLayout];[web layoutIfNeeded];
+    after(2,^{sampleThen(web,@"layout-frame-plus-one",^{
+      web.frame=original;[web setNeedsLayout];[web layoutIfNeeded];
+      after(2,^{sampleThen(web,@"layout-frame-restored",^{
+        UIResponder *responder=web;
+        while(responder && ![responder isKindOfClass:UIViewController.class])responder=responder.nextResponder;
+        UIViewController *controller=(UIViewController *)responder;
+        if(!controller){sample(web,@"layout-controller-missing");return;}
+        UIEdgeInsets old=controller.additionalSafeAreaInsets, safe=web.safeAreaInsets;
+        controller.additionalSafeAreaInsets=UIEdgeInsetsMake(old.top-safe.top,old.left-safe.left,old.bottom-safe.bottom,old.right-safe.right);
+        [controller.view setNeedsLayout];[controller.view layoutIfNeeded];
+        after(3,^{sampleThen(web,@"layout-controller-safearea-compensated",^{
+          controller.additionalSafeAreaInsets=old;
+          [controller.view setNeedsLayout];[controller.view layoutIfNeeded];
+          after(3,^{sample(web,@"layout-controller-restored");});
+        });});
+      });});
+    });});
+  });
+}
 static void ready(WKWebView *web, int attempt, dispatch_block_t block) {
   [web evaluateJavaScript:@"document.readyState==='complete'&&!!document.querySelector('ion-tab-bar')" completionHandler:^(id value,NSError *error){
     if([value boolValue]) after(2,block);
@@ -48,6 +71,7 @@ __attribute__((constructor)) static void start(void) {
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) if([scene isKindOfClass:UIWindowScene.class]) for(UIWindow *window in ((UIWindowScene*)scene).windows) findWebviews(window,views);
     for(WKWebView *web in views){
       ready(web,0,^{
+        if([NSProcessInfo.processInfo.environment[@"LINGHU_VIEWPORT_PROBE"] isEqualToString:@"layout"]){nativeLayoutControl(web);return;}
         sampleThen(web,@"baseline-ready",^{
           // 仅隔离诊断副本改变标准HTML声明；保留原WryWebView、IPC和原生安全区。
           [web evaluateJavaScript:@"(()=>{const m=document.querySelector('meta[name=viewport]');window.__probeViewport=m.content;m.content+=', height=device-height';return m.content})()" completionHandler:^(id value,NSError *error){
