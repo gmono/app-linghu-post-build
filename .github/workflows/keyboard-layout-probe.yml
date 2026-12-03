@@ -1,4 +1,4 @@
-name: iPhone 系统键盘固定包含块隔离对照
+name: iPhone 系统键盘标准焦点隔离对照
 on:
   workflow_dispatch:
     inputs:

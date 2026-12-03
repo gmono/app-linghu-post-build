@@ -18,7 +18,7 @@ static void saveSample(NSDictionary *sample) {
 static void inspect(WKWebView *web) {
   UIScrollView *scroll=web.scrollView;
   NSMutableDictionary *sample=[@{@"case":probeCase,@"time":@([NSDate date].timeIntervalSince1970),@"window":box(web.window.bounds),@"webview":box(web.frame),@"contentSize":@{@"width":@(scroll.contentSize.width),@"height":@(scroll.contentSize.height)},@"contentOffset":@{@"x":@(scroll.contentOffset.x),@"y":@(scroll.contentOffset.y)}} mutableCopy];
-  [web evaluateJavaScript:@"(()=>{const measure=n=>{if(!n)return null;const s=getComputedStyle(n);return {rect:n.getBoundingClientRect().toJSON(),height:s.height,transform:s.transform,position:s.position,scrollHeight:n.scrollHeight,clientHeight:n.clientHeight}};let input=document.activeElement;while(input?.shadowRoot?.activeElement)input=input.shadowRoot.activeElement;return JSON.stringify({path:location.pathname,innerHeight,viewport:{height:visualViewport.height,top:visualViewport.offsetTop},documentScroll:document.scrollingElement.scrollTop,html:measure(document.documentElement),body:measure(document.body),root:measure(document.getElementById('root')),page:measure(document.querySelector('.mobile-editor')),navigation:measure(document.querySelector('.mobile-editor-navigation')),preview:measure(document.querySelector('.mobile-preview')),panel:measure(document.querySelector('.mobile-conversation')),input:measure(input),applied:document.getElementById('keyboard-layout-control')?.textContent})})()" completionHandler:^(id value,NSError *error){
+  [web evaluateJavaScript:@"(()=>{const measure=n=>{if(!n)return null;const s=getComputedStyle(n);return {rect:n.getBoundingClientRect().toJSON(),height:s.height,transform:s.transform,position:s.position,scrollHeight:n.scrollHeight,clientHeight:n.clientHeight}};let input=document.activeElement;while(input?.shadowRoot?.activeElement)input=input.shadowRoot.activeElement;return JSON.stringify({path:location.pathname,innerHeight,viewport:{height:visualViewport.height,top:visualViewport.offsetTop},documentScroll:document.scrollingElement.scrollTop,html:measure(document.documentElement),body:measure(document.body),root:measure(document.getElementById('root')),page:measure(document.querySelector('.mobile-editor')),navigation:measure(document.querySelector('.mobile-editor-navigation')),preview:measure(document.querySelector('.mobile-preview')),panel:measure(document.querySelector('.mobile-conversation')),input:measure(input),applied:document.getElementById('keyboard-layout-control')?.textContent,focusControl:window.__keyboardProbeFocusControl})})()" completionHandler:^(id value,NSError *error){
     sample[@"javascript"]=value?:error.localizedDescription?:@"无回执";
     saveSample(sample);
   }];
@@ -36,6 +36,8 @@ static void prepare(WKWebView *web, int attempt) {
     NSData *encoded=[NSJSONSerialization dataWithJSONObject:@[css] options:0 error:nil];
     NSString *array=[[NSString alloc]initWithData:encoded encoding:NSUTF8StringEncoding];
     NSString *script=[NSString stringWithFormat:@"(()=>{const s=document.createElement('style');s.id='keyboard-layout-control';s.textContent=(%@)[0];document.head.append(s);return s.textContent})()",array];
+    // 单独比较标准FocusOptions.preventScroll；只处理首次点入可编辑输入，不移动节点、页面或焦点目标。
+    if([probeCase isEqualToString:@"focus-no-scroll"])script=@"(()=>{window.__keyboardProbeFocusControl={count:0};document.addEventListener('pointerdown',event=>{const input=event.composedPath().find(node=>node instanceof HTMLTextAreaElement||node instanceof HTMLInputElement&&['text','search','email','url','tel','password','number'].includes(node.type));let active=document.activeElement;while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;if(!input||input===active||input.disabled||input.readOnly||event.button!==0||!event.isPrimary||!event.cancelable)return;event.preventDefault();input.focus({preventScroll:true});window.__keyboardProbeFocusControl.count++;},true);return '首次点击原输入时同步focus({preventScroll:true})，保留同一真实输入和系统键盘';})()";
     [web evaluateJavaScript:script completionHandler:^(id value,NSError *error){
       saveSample(@{@"case":probeCase,@"stage":@"control-applied",@"result":value?:error.localizedDescription?:@"无回执"});
       inspect(web);
@@ -46,7 +48,7 @@ static void prepare(WKWebView *web, int attempt) {
 __attribute__((constructor)) static void start(void) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
     probeCase=NSProcessInfo.processInfo.environment[@"LINGHU_KEYBOARD_CASE"];
-    if(![@[@"baseline",@"fixed-root"] containsObject:probeCase])return;
+    if(![@[@"baseline",@"fixed-root",@"focus-no-scroll"] containsObject:probeCase])return;
     samples=[NSMutableArray new];
     NSMutableArray *views=[NSMutableArray new];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])for(UIWindow *window in ((UIWindowScene*)scene).windows)findViews(window,views);

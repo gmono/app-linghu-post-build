@@ -2,11 +2,11 @@ import XCTest
 
 // 只采集真实系统键盘的控制组，不把CSS候选或入口操作称为产品验收。
 final class KeyboardLayoutProbe: XCTestCase {
-    func testCompareFixedRootContainingBlock() throws {
+    func testCompareKeyboardControls() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication(bundleIdentifier: "com.linghu.post")
-        for probe in ["baseline", "fixed-root"] {
+        for probe in ["baseline", "focus-no-scroll"] {
             app.terminate()
             app.launchEnvironment["DYLD_INSERT_LIBRARIES"] = "@executable_path/keyboard-layout-probe.dylib"
             app.launchEnvironment["LINGHU_KEYBOARD_CASE"] = probe
