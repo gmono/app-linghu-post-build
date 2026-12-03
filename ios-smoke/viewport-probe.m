@@ -11,21 +11,29 @@ static void save(void) {
 }
 static void findWebviews(UIView *view, NSMutableArray *found) { if ([view isKindOfClass:WKWebView.class]) [found addObject:view]; for(UIView *child in view.subviews) findWebviews(child,found); }
 static NSDictionary *tree(UIView *view,int depth) { NSMutableArray *children=[NSMutableArray new];if(depth<5)for(UIView *child in view.subviews)[children addObject:tree(child,depth+1)];return @{@"class":NSStringFromClass(view.class),@"frame":rect(view.frame),@"bounds":rect(view.bounds),@"children":children}; }
-static void sample(WKWebView *web, NSString *stage) {
+static void sampleThen(WKWebView *web, NSString *stage, dispatch_block_t completion) {
   UIScrollView *s=web.scrollView;
   NSMutableDictionary *entry=[@{ @"stage":stage, @"time":@([NSDate date].timeIntervalSince1970), @"window":rect(web.window.bounds), @"webviewFrame":rect(web.frame), @"webviewBounds":rect(web.bounds), @"safeArea":insets(web.safeAreaInsets), @"scrollFrame":rect(s.frame), @"contentInset":insets(s.contentInset), @"adjustedContentInset":insets(s.adjustedContentInset), @"insetAdjustment":@(s.contentInsetAdjustmentBehavior), @"contentWidth":@(s.contentSize.width), @"contentHeight":@(s.contentSize.height), @"offsetX":@(s.contentOffset.x), @"offsetY":@(s.contentOffset.y) } mutableCopy];
   NSMutableDictionary *viewport=[NSMutableDictionary new];
   for(NSString *key in @[@"minimumViewportInset",@"maximumViewportInset",@"_obscuredInsets",@"_unobscuredSafeAreaInsets",@"_minimumUnobscuredSize",@"_maximumUnobscuredSize"]){@try{viewport[key]=[[web valueForKey:key] description]?:@"nil";}@catch(NSException *e){viewport[key]=@"unavailable";}}
   entry[@"viewportProperties"]=viewport;
   entry[@"nativeTree"]=tree(web,0);
-  [web evaluateJavaScript:@"JSON.stringify({ready:document.readyState,url:location.href,meta:[...document.querySelectorAll('meta[name=viewport]')].map(x=>x.content),innerHeight,innerWidth,visibleHeight:visualViewport.height,visibleTop:visualViewport.offsetTop,htmlHeight:document.documentElement.clientHeight,bodyHeight:document.body.clientHeight,rootHeight:document.getElementById('root')?.clientHeight,tab:document.querySelector('ion-tab-bar')?.getBoundingClientRect().toJSON()})" completionHandler:^(id value,NSError *error){entry[@"javascript"]=value?:error.localizedDescription?:@"";[events addObject:entry];save();}];
+  [web evaluateJavaScript:@"JSON.stringify({ready:document.readyState,url:location.href,meta:[...document.querySelectorAll('meta[name=viewport]')].map(x=>x.content),innerHeight,innerWidth,visibleHeight:visualViewport.height,visibleTop:visualViewport.offsetTop,htmlHeight:document.documentElement.clientHeight,bodyHeight:document.body.clientHeight,rootHeight:document.getElementById('root')?.clientHeight,tab:document.querySelector('ion-tab-bar')?.getBoundingClientRect().toJSON()})" completionHandler:^(id value,NSError *error){entry[@"javascript"]=value?:error.localizedDescription?:@"";[events addObject:entry];save();if(completion)completion();}];
 }
+static void sample(WKWebView *web, NSString *stage) { sampleThen(web,stage,nil); }
 static void after(double seconds, dispatch_block_t block) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(seconds*NSEC_PER_SEC)),dispatch_get_main_queue(),block); }
 static void ready(WKWebView *web, int attempt, dispatch_block_t block) {
   [web evaluateJavaScript:@"document.readyState==='complete'&&!!document.querySelector('ion-tab-bar')" completionHandler:^(id value,NSError *error){
     if([value boolValue]) after(2,block);
     else if(attempt<60) after(.5,^{ready(web,attempt+1,block);});
     else sample(web,@"ready-timeout");
+  }];
+}
+static void controlReady(WKWebView *web, int attempt) {
+  [web evaluateJavaScript:@"document.readyState==='complete'&&document.body.textContent.includes('viewport control')" completionHandler:^(id value,NSError *error){
+    if([value boolValue]) after(2,^{sampleThen(web,@"plain-webview-control-ready",^{[web removeFromSuperview];});});
+    else if(attempt<60) after(.5,^{controlReady(web,attempt+1);});
+    else sampleThen(web,@"plain-webview-control-timeout",^{[web removeFromSuperview];});
   }];
 }
 __attribute__((constructor)) static void start(void) {
@@ -43,7 +51,8 @@ __attribute__((constructor)) static void start(void) {
           WKWebView *control=[[WKWebView alloc] initWithFrame:web.frame configuration:[WKWebViewConfiguration new]];
           [web.superview addSubview:control];
           [control loadHTMLString:@"<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><style>html,body{margin:0;width:100%;height:100%;background:white}</style></head><body>viewport control</body></html>" baseURL:nil];
-          after(3,^{sample(control,@"plain-webview-control");[control removeFromSuperview];});
+          // 必须等加载完成与JS采样回执，再移除控制视图；提前移除会让采样失效。
+          controlReady(control,0);
         });
       });
     }
