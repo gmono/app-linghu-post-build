@@ -1,6 +1,12 @@
 // 独立模拟器诊断注入库；不修改应用、签名原件或Apple生成工程。
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
+// 仅隔离诊断的控制视图：比较UIKit安全区对WebKit内容视口的影响。
+@interface ZeroSafeAreaControl : WKWebView
+@end
+@implementation ZeroSafeAreaControl
+- (UIEdgeInsets)safeAreaInsets { return UIEdgeInsetsZero; }
+@end
 static NSMutableArray *events;
 static NSDictionary *rect(CGRect r) { return @{ @"x":@(r.origin.x), @"y":@(r.origin.y), @"width":@(r.size.width), @"height":@(r.size.height) }; }
 static NSDictionary *insets(UIEdgeInsets v) { return @{ @"top":@(v.top), @"left":@(v.left), @"bottom":@(v.bottom), @"right":@(v.right) }; }
@@ -29,10 +35,10 @@ static void ready(WKWebView *web, int attempt, dispatch_block_t block) {
     else sample(web,@"ready-timeout");
   }];
 }
-static void controlReady(WKWebView *web, int attempt) {
+static void controlReady(WKWebView *web, NSString *stage, int attempt) {
   [web evaluateJavaScript:@"document.readyState==='complete'&&document.body.textContent.includes('viewport control')" completionHandler:^(id value,NSError *error){
-    if([value boolValue]) after(2,^{sampleThen(web,@"plain-webview-control-ready",^{[web removeFromSuperview];});});
-    else if(attempt<60) after(.5,^{controlReady(web,attempt+1);});
+    if([value boolValue]) after(2,^{sampleThen(web,stage,^{[web removeFromSuperview];});});
+    else if(attempt<60) after(.5,^{controlReady(web,stage,attempt+1);});
     else sampleThen(web,@"plain-webview-control-timeout",^{[web removeFromSuperview];});
   }];
 }
@@ -52,7 +58,13 @@ __attribute__((constructor)) static void start(void) {
           [web.superview addSubview:control];
           [control loadHTMLString:@"<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><style>html,body{margin:0;width:100%;height:100%;background:white}</style></head><body>viewport control</body></html>" baseURL:nil];
           // 必须等加载完成与JS采样回执，再移除控制视图；提前移除会让采样失效。
-          controlReady(control,0);
+          controlReady(control,@"plain-webview-control-ready",0);
+          after(6,^{
+            WKWebView *zero=[[ZeroSafeAreaControl alloc] initWithFrame:web.frame configuration:[WKWebViewConfiguration new]];
+            [web.superview addSubview:zero];
+            [zero loadHTMLString:@"<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><style>html,body{margin:0;width:100%;height:100%;background:white}</style></head><body>viewport control</body></html>" baseURL:nil];
+            controlReady(zero,@"zero-safearea-control-ready",0);
+          });
         });
       });
     }
