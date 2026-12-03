@@ -29,7 +29,17 @@ http.createServer((request, response) => {
       }
       fs.appendFileSync(destination, JSON.stringify(value) + '\n');
       if (value.type === 'native-agent') status.agent = value;
-      if (value.type === 'keyboard' && value.open && value.inputVisible && value.previewStable) { status.keyboard = true; if (!status.keyboardPaths.includes(value.path)) status.keyboardPaths.push(value.path); const key=value.path+'|'+value.mode;if(!status.keyboardCases.includes(key))status.keyboardCases.push(key); }
+      if (value.type === 'keyboard' && value.open) {
+        const key=value.path+'|'+value.mode;
+        if (value.inputVisible && value.previewStable && value.keyboardSettled) {
+          if (!status.keyboardPaths.includes(value.path)) status.keyboardPaths.push(value.path);
+          if (!status.keyboardCases.includes(key)) status.keyboardCases.push(key);
+        } else if (!value.inputVisible || !value.previewStable) {
+          status.keyboardCases = status.keyboardCases.filter(value => value !== key);
+          if (!status.keyboardCases.some(key => key.startsWith(value.path+'|'))) status.keyboardPaths = status.keyboardPaths.filter(path => path !== value.path);
+        }
+        status.keyboard = status.keyboardCases.length > 0;
+      }
       if (value.type === 'layout-error') status.layoutErrors.push(value);
       response.writeHead(204);
     }

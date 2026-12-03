@@ -100,12 +100,16 @@ final class IphoneUITests: XCTestCase {
         while Date() < deadline {
             let done = expectation(description: name)
             var valid = false
-            URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:9394/status")!) { data, _, _ in
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:9394/status")!)
+            request.timeoutInterval = 2
+            let task = URLSession.shared.dataTask(with: request) { data, _, _ in
                 if let data = data, let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { valid = check(value) }
                 done.fulfill()
-            }.resume()
-            wait(for: [done], timeout: 5)
-            if valid { return }
+            }
+            task.resume()
+            let received = XCTWaiter.wait(for: [done], timeout: 3) == .completed
+            if !received { task.cancel() }
+            if received && valid { return }
             Thread.sleep(forTimeInterval: 0.2)
         }
         XCTFail("原生运行证据未通过：" + name)

@@ -71,7 +71,7 @@
       if (before.activeProviderId) await invoke('plugin:agent|providers', { operation: 'select', value: { id: before.activeProviderId } }).catch(() => {});
     }
   }
-  let baseline, previous = '', savedTab, hostMismatchSince = 0;
+  let baseline, previous = '', savedTab, hostMismatchSince = 0, keyboardStableSince = 0, keyboardCase = '';
   const visible = selector => [...document.querySelectorAll(selector)].find(node => !node.closest('.ion-page-hidden') && node.getBoundingClientRect().width > 0);
   const geometry = () => {
     const editor = visible('.mobile-editor'), preview = visible('.mobile-preview');
@@ -114,6 +114,18 @@
     const viewport = visualViewport;
     const content = editor.closest('ion-content');
     const state = { type: 'keyboard', open, mode: editor.dataset.mode, layoutHeight: innerHeight, rootHeight:document.getElementById('root')?.clientHeight,pageHeight:page.height,pageTop:page.top,navigationTop:navigation?.top,baseline,ionicKeyboardOffset:content?getComputedStyle(content).getPropertyValue('--keyboard-offset').trim():null,visibleHeight: viewport.height, inputVisible: !!rect && rect.top >= viewport.offsetTop - 1 && rect.bottom <= viewport.offsetTop + viewport.height + 1, previewStable: !!baseline && baseline.path === location.pathname && baseline.mode === editor.dataset.mode && Math.abs(baseline.width - bounds.width) < 1 && Math.abs(baseline.height - bounds.height) < 1 && Math.abs(baseline.pageTop-page.top)<1 && Math.abs(baseline.pageHeight-page.height)<1 && Math.abs(baseline.navigationTop-navigation?.top)<1 };
+    state.visibleTop = viewport.offsetTop;
+    state.documentScroll = document.scrollingElement?.scrollTop;
+    // clientHeight在根元素上反映布局视口，不能代替CSS实际使用高度。
+    state.host = Object.fromEntries([['html',document.documentElement],['body',document.body],['root',document.getElementById('root')]].map(([key,node]) => {
+      const rect=node.getBoundingClientRect(),style=getComputedStyle(node);
+      return [key,{top:rect.top,height:rect.height,cssHeight:style.height,maxHeight:style.maxHeight}];
+    }));
+    const key = location.pathname + '|' + editor.dataset.mode;
+    if (keyboardCase !== key || !open || !state.inputVisible || !state.previewStable) { keyboardStableSince = 0; keyboardCase = key; }
+    else if (!keyboardStableSince) keyboardStableSince = Date.now();
+    // WK自动平移可能晚于第一次可见区事件，必须持续稳定后才允许计入通过。
+    state.keyboardSettled = !!keyboardStableSince && Date.now() - keyboardStableSince >= 1200;
     const serialized = JSON.stringify(state);
     if (serialized !== previous) { previous = serialized; report(state); }
   }, 120);
