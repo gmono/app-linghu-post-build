@@ -46,7 +46,7 @@ jobs:
           codesign --force --sign - "$app"
           xcrun simctl install "$device" "$app"
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES="$PWD/tmp/viewport-probe.dylib" xcrun simctl launch "$device" "$bundle"
-          sleep 18
+          sleep 50
           container=$(xcrun simctl get_app_container "$device" "$bundle" data)
           cp "$container/Documents/native-viewport-probe.json" tmp/result/
           xcrun simctl io "$device" screenshot tmp/result/native-viewport.png
