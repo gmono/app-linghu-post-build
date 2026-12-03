@@ -24,7 +24,7 @@ static void sampleThen(WKWebView *web, NSString *stage, dispatch_block_t complet
   for(NSString *key in @[@"minimumViewportInset",@"maximumViewportInset",@"_obscuredInsets",@"_unobscuredSafeAreaInsets",@"_minimumUnobscuredSize",@"_maximumUnobscuredSize"]){@try{viewport[key]=[[web valueForKey:key] description]?:@"nil";}@catch(NSException *e){viewport[key]=@"unavailable";}}
   entry[@"viewportProperties"]=viewport;
   entry[@"nativeTree"]=tree(web,0);
-  [web evaluateJavaScript:@"JSON.stringify({ready:document.readyState,url:location.href,meta:[...document.querySelectorAll('meta[name=viewport]')].map(x=>x.content),innerHeight,innerWidth,visibleHeight:visualViewport.height,visibleTop:visualViewport.offsetTop,htmlHeight:document.documentElement.clientHeight,bodyHeight:document.body.clientHeight,rootHeight:document.getElementById('root')?.clientHeight,tab:document.querySelector('ion-tab-bar')?.getBoundingClientRect().toJSON()})" completionHandler:^(id value,NSError *error){entry[@"javascript"]=value?:error.localizedDescription?:@"";[events addObject:entry];save();if(completion)completion();}];
+  [web evaluateJavaScript:@"(()=>{const probe=document.createElement('div');probe.style.cssText='position:absolute;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';document.body.append(probe);const style=getComputedStyle(probe);const safe={top:style.paddingTop,bottom:style.paddingBottom};probe.remove();const tab=document.querySelector('ion-tab-bar'),b=tab?.getBoundingClientRect();return JSON.stringify({ready:document.readyState,url:location.href,meta:[...document.querySelectorAll('meta[name=viewport]')].map(x=>x.content),innerHeight,innerWidth,visibleHeight:visualViewport.height,visibleTop:visualViewport.offsetTop,htmlHeight:document.documentElement.clientHeight,bodyHeight:document.body.clientHeight,rootHeight:document.getElementById('root')?.clientHeight,safe,tab:b?.toJSON(),tabHit:b?!!document.elementFromPoint(b.x+b.width/2,b.y+20)?.closest('ion-tab-bar'):null})})()" completionHandler:^(id value,NSError *error){entry[@"javascript"]=value?:error.localizedDescription?:@"";[events addObject:entry];save();if(completion)completion();}];
 }
 static void sample(WKWebView *web, NSString *stage) { sampleThen(web,stage,nil); }
 static void after(double seconds, dispatch_block_t block) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(seconds*NSEC_PER_SEC)),dispatch_get_main_queue(),block); }
@@ -48,23 +48,19 @@ __attribute__((constructor)) static void start(void) {
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) if([scene isKindOfClass:UIWindowScene.class]) for(UIWindow *window in ((UIWindowScene*)scene).windows) findWebviews(window,views);
     for(WKWebView *web in views){
       ready(web,0,^{
-        sample(web,@"baseline-ready");UIScrollViewContentInsetAdjustmentBehavior old=web.scrollView.contentInsetAdjustmentBehavior;
-        after(2,^{web.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;});
-        after(4,^{sample(web,@"native-insets-never-ready");});
-        after(6,^{
-          web.scrollView.contentInsetAdjustmentBehavior=old;sample(web,@"native-restored-ready");
-          // 与相同原生父视图中的最小WKWebView比较，区分宿主约束和产品文档。
-          WKWebView *control=[[WKWebView alloc] initWithFrame:web.frame configuration:[WKWebViewConfiguration new]];
-          [web.superview addSubview:control];
-          [control loadHTMLString:@"<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><style>html,body{margin:0;width:100%;height:100%;background:white}</style></head><body>viewport control</body></html>" baseURL:nil];
-          // 必须等加载完成与JS采样回执，再移除控制视图；提前移除会让采样失效。
-          controlReady(control,@"plain-webview-control-ready",0);
-          after(6,^{
-            WKWebView *zero=[[ZeroSafeAreaControl alloc] initWithFrame:web.frame configuration:[WKWebViewConfiguration new]];
-            [web.superview addSubview:zero];
-            [zero loadHTMLString:@"<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'><style>html,body{margin:0;width:100%;height:100%;background:white}</style></head><body>viewport control</body></html>" baseURL:nil];
-            controlReady(zero,@"zero-safearea-control-ready",0);
-          });
+        sampleThen(web,@"baseline-ready",^{
+          // 仅隔离诊断副本改变标准HTML声明；保留原WryWebView、IPC和原生安全区。
+          [web evaluateJavaScript:@"(()=>{const m=document.querySelector('meta[name=viewport]');window.__probeViewport=m.content;m.content+=', height=device-height';return m.content})()" completionHandler:^(id value,NSError *error){
+            after(3,^{sampleThen(web,@"viewport-device-height",^{
+              [web evaluateJavaScript:@"(()=>{const m=document.querySelector('meta[name=viewport]');m.content=window.__probeViewport+', height='+screen.height;return m.content})()" completionHandler:^(id value,NSError *error){
+                after(3,^{sampleThen(web,@"viewport-numeric-height",^{
+                  [web evaluateJavaScript:@"document.querySelector('meta[name=viewport]').content=window.__probeViewport" completionHandler:^(id value,NSError *error){
+                    after(3,^{sample(web,@"viewport-restored");});
+                  }];
+                });});
+              }];
+            });});
+          }];
         });
       });
     }
