@@ -55,7 +55,18 @@ __attribute__((constructor)) static void start(void) {
               [web evaluateJavaScript:@"(()=>{const m=document.querySelector('meta[name=viewport]');m.content=window.__probeViewport+', height='+screen.height;return m.content})()" completionHandler:^(id value,NSError *error){
                 after(3,^{sampleThen(web,@"viewport-numeric-height",^{
                   [web evaluateJavaScript:@"document.querySelector('meta[name=viewport]').content=window.__probeViewport" completionHandler:^(id value,NSError *error){
-                    after(3,^{sample(web,@"viewport-restored");});
+                    after(3,^{sampleThen(web,@"viewport-restored",^{
+                      // Never→Never会被WKScrollView直接忽略，须比较真实状态切换。
+                      UIScrollViewContentInsetAdjustmentBehavior old=web.scrollView.contentInsetAdjustmentBehavior;
+                      web.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentAlways;
+                      after(3,^{sampleThen(web,@"inset-adjustment-always",^{
+                        web.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+                        [web setNeedsLayout];[web layoutIfNeeded];
+                        after(3,^{sampleThen(web,@"inset-adjustment-never-after-toggle",^{
+                          web.scrollView.contentInsetAdjustmentBehavior=old;
+                        });});
+                      });});
+                    });});
                   }];
                 });});
               }];
