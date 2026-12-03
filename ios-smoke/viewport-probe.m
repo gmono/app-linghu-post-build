@@ -43,9 +43,12 @@ static void nativeLayoutControl(WKWebView *web) {
         controller.additionalSafeAreaInsets=UIEdgeInsetsMake(old.top-safe.top,old.left-safe.left,old.bottom-safe.bottom,old.right-safe.right);
         [controller.view setNeedsLayout];[controller.view layoutIfNeeded];
         after(3,^{sampleThen(web,@"layout-controller-safearea-compensated",^{
-          controller.additionalSafeAreaInsets=old;
-          [controller.view setNeedsLayout];[controller.view layoutIfNeeded];
-          after(3,^{sample(web,@"layout-controller-restored");});
+          [web callAsyncJavaScript:@"const list=await window.__TAURI_INTERNALS__.invoke('plugin:agent|providers',{operation:'list'});return {ok:Array.isArray(list.providers),count:list.providers.length}" arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value,NSError *error){
+            [events addObject:@{@"stage":@"layout-ipc-after-compensation",@"result":value?:error.localizedDescription?:@"无回执"}];save();
+            controller.additionalSafeAreaInsets=old;
+            [controller.view setNeedsLayout];[controller.view layoutIfNeeded];
+            after(3,^{sample(web,@"layout-controller-restored");});
+          }];
         });});
       });});
     });});
