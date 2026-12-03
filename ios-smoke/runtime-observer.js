@@ -19,7 +19,8 @@
   report({ type: 'capabilities', secure: isSecureContext, uuid: typeof crypto.randomUUID, origin: location.origin });
   let previous = '';
   setInterval(() => {
-    const state = { path: location.pathname, layout: document.querySelector('[data-app-entry]')?.getAttribute('data-app-entry'), editor: !!document.querySelector('.mobile-editor'), htmlProjects: document.querySelectorAll('.project-list-item').length };
+    const app = document.querySelector('ion-app'), root = document.getElementById('root');
+    const state = { path: location.pathname, layout: document.querySelector('[data-app-entry]')?.getAttribute('data-app-entry'), editor: !!document.querySelector('.mobile-editor'), htmlProjects: document.querySelectorAll('.project-list-item').length, viewport: { innerHeight, rootHeight: root?.clientHeight, appHeight: app?.clientHeight, screenHeight: screen.height, visibleHeight: visualViewport?.height }, background: app ? getComputedStyle(app).getPropertyValue('--ion-background-color').trim() : '' };
     const serialized = JSON.stringify(state);
     if (previous !== serialized) { previous = serialized; report({ type: 'ui-state', ...state }); }
   }, 250);
@@ -35,6 +36,13 @@
     const core = await import('/diagnostic-tauri/core.js');
     invoke = core.invoke;
     before = await invoke('plugin:agent|providers', { operation: 'list' });
+    const builtin = before.providers.find(provider => provider.id === 'codex-default');
+    if (!builtin || builtin.name !== '测试时默认提供商' || builtin.selectionOnly !== true || Object.keys(builtin).sort().join(',') !== 'id,name,selectionOnly') throw Error('缺少只显示名称、只允许选择的内置默认提供商');
+    for (const [operation, value] of [['remove', {id:'codex-default'}], ['save', {id:'codex-default',name:'禁止覆盖',endpoint:'http://127.0.0.1:9394/v1',apiKey:'fixture-only',model:'fixture-only',reasoningEffort:'low'}]]) {
+      let rejected = false;
+      try { await invoke('plugin:agent|providers', {operation, value}); } catch { rejected = true; }
+      if (!rejected) throw Error('内置默认提供商未拒绝修改或删除');
+    }
     await invoke('plugin:agent|providers', { operation: 'save', value: { id: providerId, name: '原生隔离诊断', endpoint: 'http://127.0.0.1:9394/v1', apiKey: 'native-diagnostic-only', model: 'virtual-native-wk', reasoningEffort: 'low' } });
     const events = [];
     const channel = new core.Channel(event => events.push(event));
@@ -43,7 +51,7 @@
     while (!events.some(event => event.type === 'completed') && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 30));
     const kinds = events.map(event => event.type);
     const success = ['thinking_delta', 'text_delta', 'completed'].every(kind => kinds.includes(kind));
-    await report({ type: 'native-agent', success, eventTypes: kinds, existingProviderCount: before.providers.length });
+    await report({ type: 'native-agent', success, eventTypes: kinds, existingProviderCount: before.providers.length, builtinSelectionOnly: true });
   } catch (error) { await report({ type: 'native-agent', success: false, message: String(error) }); }
   finally {
     if (invoke && before) {
@@ -61,10 +69,13 @@
     if (tab) savedTab = tab;
     if (/^\/(home|me)$/.test(location.pathname) && visible('ion-tab-bar')) {
       const bar = tab.getBoundingClientRect();
-      if (Math.abs(bar.bottom - innerHeight) > 1) report({ type: 'layout-error', reason: '底栏没有贴合 WebView 底部', bottom: bar.bottom, height: innerHeight });
+      const height = document.getElementById('root')?.clientHeight ?? innerHeight;
+      if (Math.abs(bar.bottom - height) > 1) report({ type: 'layout-error', reason: '底栏没有贴合完整宿主底部', bottom: bar.bottom, height, innerHeight });
     }
     const editor = visible('.mobile-editor'), preview = visible('.mobile-preview');
     if (!editor || !preview) { baseline = undefined; return; }
+    const panel = visible('.mobile-conversation');
+    if (editor.dataset.panel === 'expanded' && panel && getComputedStyle(panel).backgroundColor === 'rgba(0, 0, 0, 0)') report({ type:'layout-error', reason:'对话面板背景透明' });
     const bounds = preview.getBoundingClientRect();
     const open = app.dataset.keyboard === 'open';
     if (!open) baseline = { path: location.pathname, mode: editor.dataset.mode, width: bounds.width, height: bounds.height };
