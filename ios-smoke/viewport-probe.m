@@ -13,6 +13,9 @@ static void findWebviews(UIView *view, NSMutableArray *found) { if ([view isKind
 static void sample(WKWebView *web, NSString *stage) {
   UIScrollView *s=web.scrollView;
   NSMutableDictionary *entry=[@{ @"stage":stage, @"time":@([NSDate date].timeIntervalSince1970), @"window":rect(web.window.bounds), @"webviewFrame":rect(web.frame), @"webviewBounds":rect(web.bounds), @"safeArea":insets(web.safeAreaInsets), @"scrollFrame":rect(s.frame), @"contentInset":insets(s.contentInset), @"adjustedContentInset":insets(s.adjustedContentInset), @"insetAdjustment":@(s.contentInsetAdjustmentBehavior), @"contentWidth":@(s.contentSize.width), @"contentHeight":@(s.contentSize.height), @"offsetX":@(s.contentOffset.x), @"offsetY":@(s.contentOffset.y) } mutableCopy];
+  NSMutableDictionary *viewport=[NSMutableDictionary new];
+  for(NSString *key in @[@"minimumViewportInset",@"maximumViewportInset",@"_obscuredInsets",@"_unobscuredSafeAreaInsets",@"_minimumUnobscuredSize",@"_maximumUnobscuredSize"]){@try{viewport[key]=[[web valueForKey:key] description]?:@"nil";}@catch(NSException *e){viewport[key]=@"unavailable";}}
+  entry[@"viewportProperties"]=viewport;
   [web evaluateJavaScript:@"JSON.stringify({ready:document.readyState,url:location.href,meta:[...document.querySelectorAll('meta[name=viewport]')].map(x=>x.content),innerHeight,innerWidth,visibleHeight:visualViewport.height,visibleTop:visualViewport.offsetTop,htmlHeight:document.documentElement.clientHeight,bodyHeight:document.body.clientHeight,rootHeight:document.getElementById('root')?.clientHeight,tab:document.querySelector('ion-tab-bar')?.getBoundingClientRect().toJSON()})" completionHandler:^(id value,NSError *error){entry[@"javascript"]=value?:error.localizedDescription?:@"";[events addObject:entry];save();}];
 }
 static void after(double seconds, dispatch_block_t block) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(seconds*NSEC_PER_SEC)),dispatch_get_main_queue(),block); }
@@ -35,6 +38,15 @@ __attribute__((constructor)) static void start(void) {
         after(6,^{[web reload];ready(web,0,^{
           sample(web,@"native-insets-never-reloaded");web.scrollView.contentInsetAdjustmentBehavior=old;
           after(2,^{sample(web,@"native-restored-ready");});
+          // 仅隔离诊断使用公开API作视口边界对照；不改变应用源码。
+          after(4,^{
+            SEL setter=NSSelectorFromString(@"setMinimumViewportInset:maximumViewportInset:");
+            if([web respondsToSelector:setter]){
+              NSMethodSignature *signature=[web methodSignatureForSelector:setter];NSInvocation *call=[NSInvocation invocationWithMethodSignature:signature];call.target=web;call.selector=setter;
+              UIEdgeInsets zero=UIEdgeInsetsZero;[call setArgument:&zero atIndex:2];[call setArgument:&zero atIndex:3];[call invoke];
+              after(2,^{sample(web,@"viewport-insets-zero");});
+            }else sample(web,@"viewport-insets-api-unavailable");
+          });
         });});
       });
     }
