@@ -1,0 +1,58 @@
+name: iPhone WebView 原生尺寸只读对照
+on:
+  workflow_dispatch:
+    inputs:
+      simulator_run:
+        description: 已编译的诊断模拟器程序运行编号
+        required: true
+        default: '47117658437'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      GH_TOKEN: ${{ github.token }}
+      PROGRAM_RUN: ${{ inputs.simulator_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 取回复用程序，不重新编译应用
+        run: |
+          [[ "$PROGRAM_RUN" =~ ^[0-9]+$ ]]
+          mkdir -p tmp/program tmp/app tmp/result
+          until gh run download "$PROGRAM_RUN" --repo gmono/app-linghu-post-build --name iphone-simulator-program --dir tmp/program; do sleep 5; done
+          shasum -a 256 tmp/program/simulator-app.zip > tmp/result/program.sha256
+          cp tmp/program/manifest.json tmp/result/program-manifest.json
+          ditto -x -k tmp/program/simulator-app.zip tmp/app
+      - name: 编译独立原生观察器并启动隔离模拟器
+        run: |
+          set -euo pipefail
+          xcrun --sdk iphonesimulator clang -arch x86_64 -mios-simulator-version-min=15.0 -fobjc-arc -fblocks -dynamiclib -framework UIKit -framework WebKit ios-smoke/viewport-probe.m -o "$PWD/tmp/viewport-probe.dylib"
+          device=$(xcrun simctl list devices available -j | ruby -rjson -e 'd=JSON.parse(STDIN.read)["devices"].values.flatten.find{|x|x["isAvailable"]&&x["name"]=="iPhone 16 Pro"};abort "缺少iPhone" unless d;puts d["udid"]')
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          app=$(find tmp/app -name '*.app' -maxdepth 3 -type d | head -1)
+          cp -R "$app" tmp/LinghuPost.app
+          app="$PWD/tmp/LinghuPost.app"
+          old=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          mv "$app/$old" "$app/LinghuPost"
+          /usr/libexec/PlistBuddy -c 'Set CFBundleExecutable LinghuPost' "$app/Info.plist"
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          codesign --force --sign - "$app"
+          xcrun simctl install "$device" "$app"
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES="$PWD/tmp/viewport-probe.dylib" xcrun simctl launch "$device" "$bundle"
+          sleep 18
+          container=$(xcrun simctl get_app_container "$device" "$bundle" data)
+          cp "$container/Documents/native-viewport-probe.json" tmp/result/
+          xcrun simctl io "$device" screenshot tmp/result/native-viewport.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-viewport-probe
+          path: tmp/result/
+          if-no-files-found: error
