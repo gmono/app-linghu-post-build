@@ -37,7 +37,12 @@ final class IphoneUITests: XCTestCase {
             ready(back, "编辑器返回")
             capture(app, "编辑器-" + label)
             let expand = app.buttons["展开对话"].firstMatch
-            if expand.exists && expand.isHittable { expand.tap() }
+            // 不跳过不可命中的按钮，否则会把展开失败误报为下一步收起失败。
+            ready(expand, "展开对话")
+            XCTAssertTrue(app.frame.contains(expand.frame), "聊天按钮超出屏幕")
+            XCTAssertGreaterThanOrEqual(expand.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(expand.frame.height, 44)
+            expand.tap()
             let collapse = app.buttons["收起对话"].firstMatch
             ready(collapse, "收起对话")
             collapse.tap()

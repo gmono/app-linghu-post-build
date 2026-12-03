@@ -217,9 +217,37 @@ jobs:
         run: git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows
       - name: 保存原生启动日志与截图
         if: always()
+        id: diagnostics
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: iphone-launch-diagnostics
-          path: source/tmp/iphone-launch/
-          if-no-files-found: warn
+          path: |
+            source/tmp/iphone-launch/*.json
+            source/tmp/iphone-launch/*.jsonl
+            source/tmp/iphone-launch/*.log
+            source/tmp/iphone-launch/*.txt
+            source/tmp/iphone-launch/*.png
+            source/tmp/iphone-launch/screenshots/
+            source/tmp/iphone-launch/DiagnosticReports/
+          if-no-files-found: error
+          retention-days: 7
+      - name: 诊断上传失败后固定等待五秒
+        if: always() && steps.diagnostics.outcome == 'failure'
+        run: sleep 5
+      - name: 重试保存原生诊断证据
+        if: always() && steps.diagnostics.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-launch-diagnostics
+          overwrite: true
+          path: |
+            source/tmp/iphone-launch/*.json
+            source/tmp/iphone-launch/*.jsonl
+            source/tmp/iphone-launch/*.log
+            source/tmp/iphone-launch/*.txt
+            source/tmp/iphone-launch/*.png
+            source/tmp/iphone-launch/screenshots/
+            source/tmp/iphone-launch/DiagnosticReports/
+          if-no-files-found: error
           retention-days: 7
