@@ -180,9 +180,12 @@ jobs:
             spawnSync('xcrun',['simctl','terminate',device,bundle]);
             spawnSync('xcrun',['simctl','uninstall',device,bundle]);
             run('xcrun',['simctl','install',device,copy]);
+            const launchTime=Date.now();
             const launched=spawnSync('xcrun',['simctl','launch',device,bundle],{encoding:'utf8'});
             fs.writeFileSync(path.join(report,stage+'-launch.txt'),(launched.stdout||'')+(launched.stderr||''));
             const pid=Number((launched.stdout||'').trim().match(/:\s*(\d+)$/)?.[1]);
+            const marked=await fetch('http://127.0.0.1:9394/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'native-launch',stage,time:launchTime,pid:pid||null,bundle,sourceCommit:fs.readFileSync(path.join(report,'source-commit.txt'),'utf8').trim()})});
+            if(marked.status!==204)throw Error('无法记录当前原生启动，不能复用旧配置事件');
             let alive=!!pid;
             for(let second=0;second<45&&alive;second++){await pause(1000);try{process.kill(pid,0)}catch{alive=false}}
             spawnSync('xcrun',['simctl','io',device,'screenshot',path.join(report,stage+'.png')]);

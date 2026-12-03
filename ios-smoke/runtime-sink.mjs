@@ -4,7 +4,7 @@ import { KeyboardStatus } from './keyboard-status.mjs';
 
 const destination = process.argv[2];
 if (!destination) throw Error('缺少诊断日志路径');
-const status = { agent: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
+const status = { launch: null, agent: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
 const keyboard = new KeyboardStatus(status);
 http.createServer((request, response) => {
   response.setHeader('Access-Control-Allow-Origin', '*');
@@ -35,6 +35,10 @@ http.createServer((request, response) => {
         value.time = Date.now();
       }
       fs.appendFileSync(destination, JSON.stringify(value) + '\n');
+      if (value.type === 'native-launch') {
+        status.launch = value;
+        if ((status.agent?.time ?? 0) < value.time) status.agent = null;
+      }
       if (value.type === 'native-agent') status.agent = value;
       keyboard.observe(value);
       if (value.type === 'layout-error') status.layoutErrors.push(value);

@@ -44,6 +44,10 @@
   try {
     const core = await import('/diagnostic-tauri/core.js');
     invoke = core.invoke;
+    // head中的诊断脚本可能先于应用模块执行；等真实UI初始化，不能把未定义配置当作开启。
+    const readyUntil = Date.now() + 20000;
+    while ((!document.querySelector('ion-app.hydrated') || !window.Ionic?.config) && Date.now() < readyUntil) await new Promise(resolve => setTimeout(resolve, 50));
+    if (!document.querySelector('ion-app.hydrated') || !window.Ionic?.config) throw Error('应用初始化未完成，不能核对Ionic配置');
     before = await invoke('plugin:agent|providers', { operation: 'list' });
     const ionicConfig = window.Ionic?.config;
     const keyboardConfig = Object.fromEntries(['inputShims','scrollAssist','scrollPadding','hideCaretOnScroll','inputBlurring'].map(key => [key, typeof ionicConfig?.getBoolean === 'function' ? ionicConfig.getBoolean(key) : ionicConfig?.[key]]));

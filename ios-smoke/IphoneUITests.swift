@@ -14,12 +14,15 @@ final class IphoneUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication(bundleIdentifier: "com.linghu.post")
         inspectedApp = app
-        let launchTime = Date().timeIntervalSince1970 * 1000
-        app.launch()
-        // 真正调用 iOS Rust 插件并接收本机虚拟 Responses 的 thinking/text/completed。
+        // workflow已冷启动并连续观察45秒；接续同一实例，保留首次创建前的真实导航状态。
+        XCTAssertTrue([XCUIApplication.State.runningForeground, .runningBackground, .runningBackgroundSuspended].contains(app.state), "交接的当前应用已经退出，不能以另一次启动替代")
+        app.activate()
+        // 配置事件必须来自这次已记录的启动，不能复用上一个安装/启动的成功。
         waitForDiagnostic("iOS Agent 配置与流式权限") { value in
-            guard let agent = value["agent"] as? [String: Any] else { return false }
-            return agent["success"] as? Bool == true && (agent["time"] as? Double ?? 0) >= launchTime
+            guard let agent = value["agent"] as? [String: Any], let launch = value["launch"] as? [String: Any] else { return false }
+            return launch["stage"] as? String == "ascii-permissions" && launch["bundle"] as? String == "com.linghu.post"
+                && (launch["pid"] as? Int ?? 0) > 0 && agent["success"] as? Bool == true
+                && (agent["time"] as? Double ?? 0) >= (launch["time"] as? Double ?? .infinity)
         }
         for (index, label) in ["新建HTML项目", "新建模板项目", "新建直接绘图"].enumerated() {
             let create = app.buttons[label].firstMatch
