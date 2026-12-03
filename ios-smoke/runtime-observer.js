@@ -45,6 +45,9 @@
     const core = await import('/diagnostic-tauri/core.js');
     invoke = core.invoke;
     before = await invoke('plugin:agent|providers', { operation: 'list' });
+    const ionicConfig = window.Ionic?.config;
+    const keyboardConfig = Object.fromEntries(['inputShims','scrollAssist','scrollPadding','hideCaretOnScroll','inputBlurring'].map(key => [key, typeof ionicConfig?.getBoolean === 'function' ? ionicConfig.getBoolean(key) : ionicConfig?.[key]]));
+    if (Object.values(keyboardConfig).some(value => value !== false)) throw Error('Ionic默认键盘补偿未全部关闭');
     const builtin = before.providers.find(provider => provider.id === 'codex-default');
     if (!builtin || builtin.name !== '测试时默认提供商' || builtin.selectionOnly !== true || Object.keys(builtin).sort().join(',') !== 'id,name,selectionOnly') throw Error('缺少只显示名称、只允许选择的内置默认提供商');
     for (const [operation, value] of [['remove', {id:'codex-default'}], ['save', {id:'codex-default',name:'禁止覆盖',endpoint:'http://127.0.0.1:9394/v1',apiKey:'fixture-only',model:'fixture-only',reasoningEffort:'low'}]]) {
@@ -60,7 +63,7 @@
     while (!events.some(event => event.type === 'completed') && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 30));
     const kinds = events.map(event => event.type);
     const success = ['thinking_delta', 'text_delta', 'completed'].every(kind => kinds.includes(kind));
-    await report({ type: 'native-agent', success, eventTypes: kinds, existingProviderCount: before.providers.length, builtinSelectionOnly: true });
+    await report({ type: 'native-agent', success, eventTypes: kinds, existingProviderCount: before.providers.length, builtinSelectionOnly: true, keyboardConfig });
   } catch (error) { await report({ type: 'native-agent', success: false, message: String(error) }); }
   finally {
     if (invoke && before) {
@@ -68,11 +71,21 @@
       if (before.activeProviderId) await invoke('plugin:agent|providers', { operation: 'select', value: { id: before.activeProviderId } }).catch(() => {});
     }
   }
-  let baseline, previous = '', savedTab;
+  let baseline, previous = '', savedTab, hostMismatchSince = 0;
+  const visible = selector => [...document.querySelectorAll(selector)].find(node => !node.closest('.ion-page-hidden') && node.getBoundingClientRect().width > 0);
+  const geometry = () => {
+    const editor = visible('.mobile-editor'), preview = visible('.mobile-preview');
+    if (!editor || !preview) return;
+    const bounds = preview.getBoundingClientRect(), page = editor.getBoundingClientRect(), navigation = visible('.mobile-editor-navigation')?.getBoundingClientRect();
+    return { path:location.pathname,mode:editor.dataset.mode,width:bounds.width,height:bounds.height,pageTop:page.top,pageHeight:page.height,navigationTop:navigation?.top };
+  };
+  // 在Ionic输入辅助和视口动画之前固定基线，不能把已缩短的页面再次当作正常高度。
+  document.addEventListener('focusin', event => {
+    if (event.target.closest?.('.mobile-conversation')) baseline = geometry();
+  }, true);
   setInterval(() => {
     const app = document.querySelector('.app-layout-portrait');
     if (!app) { savedTab = undefined; return; }
-    const visible = selector => [...document.querySelectorAll(selector)].find(node => !node.closest('.ion-page-hidden') && node.getBoundingClientRect().width > 0);
     const tab = document.querySelector('ion-tab-bar');
     if (savedTab && tab !== savedTab) report({ type: 'layout-error', reason: '手机导航期间重建了 TabBar' });
     if (tab) savedTab = tab;
@@ -80,8 +93,12 @@
       const bar = tab.getBoundingClientRect();
       const height = document.getElementById('root')?.clientHeight ?? innerHeight;
       if (Math.abs(bar.bottom - height) > 1) report({ type: 'layout-error', reason: '底栏没有贴合完整宿主底部', bottom: bar.bottom, height, innerHeight });
-      if (Math.abs(height - screen.height) > 1) report({ type: 'layout-error', reason: 'iPhone根容器自身没有填满整屏', height, screenHeight:screen.height, innerHeight });
-    }
+      if (Math.abs(height - screen.height) > 1) {
+        if (!hostMismatchSince) hostMismatchSince = Date.now();
+        // 保留启动几何原始记录；viewport-fit初始化后的持续缺口才作为布局故障。
+        if (Date.now() - hostMismatchSince >= 1500) report({ type: 'layout-error', reason: 'iPhone根容器持续没有填满整屏', height, screenHeight:screen.height, innerHeight });
+      } else hostMismatchSince = 0;
+    } else hostMismatchSince = 0;
     const editor = visible('.mobile-editor'), preview = visible('.mobile-preview');
     if (!editor || !preview) { baseline = undefined; return; }
     const panel = visible('.mobile-conversation');
@@ -89,12 +106,14 @@
     const bounds = preview.getBoundingClientRect();
     const open = panel?.dataset.keyboard === 'open';
     const page = editor.getBoundingClientRect(),navigation=visible('.mobile-editor-navigation')?.getBoundingClientRect();
-    if (!open) baseline = { path: location.pathname, mode: editor.dataset.mode, width: bounds.width, height: bounds.height,pageTop:page.top,pageHeight:page.height,navigationTop:navigation?.top };
     let input = document.activeElement;
     while (input?.shadowRoot?.activeElement) input = input.shadowRoot.activeElement;
+    const editing = input?.matches('input,textarea,[contenteditable="true"]');
+    if (!open && !editing) baseline = geometry();
     const rect = input?.getBoundingClientRect();
     const viewport = visualViewport;
-    const state = { type: 'keyboard', open, mode: editor.dataset.mode, layoutHeight: innerHeight, rootHeight:document.getElementById('root')?.clientHeight,pageHeight:page.height,pageTop:page.top,navigationTop:navigation?.top,visibleHeight: viewport.height, inputVisible: !!rect && rect.top >= viewport.offsetTop - 1 && rect.bottom <= viewport.offsetTop + viewport.height + 1, previewStable: !!baseline && baseline.path === location.pathname && baseline.mode === editor.dataset.mode && Math.abs(baseline.width - bounds.width) < 1 && Math.abs(baseline.height - bounds.height) < 1 && Math.abs(baseline.pageTop-page.top)<1 && Math.abs(baseline.pageHeight-page.height)<1 && Math.abs(baseline.navigationTop-navigation?.top)<1 };
+    const content = editor.closest('ion-content');
+    const state = { type: 'keyboard', open, mode: editor.dataset.mode, layoutHeight: innerHeight, rootHeight:document.getElementById('root')?.clientHeight,pageHeight:page.height,pageTop:page.top,navigationTop:navigation?.top,baseline,ionicKeyboardOffset:content?getComputedStyle(content).getPropertyValue('--keyboard-offset').trim():null,visibleHeight: viewport.height, inputVisible: !!rect && rect.top >= viewport.offsetTop - 1 && rect.bottom <= viewport.offsetTop + viewport.height + 1, previewStable: !!baseline && baseline.path === location.pathname && baseline.mode === editor.dataset.mode && Math.abs(baseline.width - bounds.width) < 1 && Math.abs(baseline.height - bounds.height) < 1 && Math.abs(baseline.pageTop-page.top)<1 && Math.abs(baseline.pageHeight-page.height)<1 && Math.abs(baseline.navigationTop-navigation?.top)<1 };
     const serialized = JSON.stringify(state);
     if (serialized !== previous) { previous = serialized; report(state); }
   }, 120);
