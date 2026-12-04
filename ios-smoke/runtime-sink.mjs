@@ -1,22 +1,60 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { KeyboardStatus } from './keyboard-status.mjs';
 
 const destination = process.argv[2];
 if (!destination) throw Error('缺少诊断日志路径');
 const status = { launch: null, agent: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
 const keyboard = new KeyboardStatus(status);
+// 从私有checkout复用虚拟Responses/Files；公开工具不复制应用源码，不接外部模型。
+const { startAgentStreamFixture, functionCall, fixtureKey, fixtureModel } = await import(pathToFileURL(path.resolve('tests/helpers/agent-stream-fixture.mjs')));
+const fixture = startAgentStreamFixture();
+const endpoint = await fixture.start();
+let scene;
+status.coverage = { endpoint, apiKey: fixtureKey, model: fixtureModel, records: [] };
 http.createServer((request, response) => {
   response.setHeader('Access-Control-Allow-Origin', '*');
   response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   response.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS, GET');
   if (request.method === 'OPTIONS') { response.writeHead(204); response.end(); return; }
-  if (request.method === 'GET') { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(status)); return; }
+  if (request.method === 'GET') {
+    status.latestKeyboard = keyboard.latest;
+    status.coverage.stage = scene?.stage;
+    status.coverage.closed = scene?.closed;
+    status.coverage.outputs = scene?.outputs;
+    status.coverage.errors = fixture.errors;
+    status.coverage.requests = fixture.requests;
+    status.coverage.uploads = fixture.uploads;
+    status.coverage.releases = fixture.releases;
+    response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(status)); return;
+  }
   let body = '';
   request.on('data', chunk => { body += chunk; if (body.length > 32_768) request.destroy(); });
   request.on('end', () => {
     try {
       const value = JSON.parse(body);
+      if (request.url === '/coverage/start') {
+        const projectId = keyboard.latest?.path?.match(/^\/edit\/(?:html|image|drawing|designer)\/([a-f0-9-]+)$/)?.[1];
+        if (!projectId || !['preview', 'chat'].includes(value.mode) || !['normal','stop-thinking','stop-parameters','stop-running','stop-text','interrupt-old','plain','error','retry','summary'].includes(value.name)) { response.writeHead(400); response.end(); return; }
+        const read = functionCall('native-read', 'read_project', { id: projectId, section: 'overview', offset: 0, limit: 1000 });
+        const calls = value.name === 'normal' ? [read, functionCall('native-snapshot', 'get_snapshot', {}), functionCall('native-denied', 'read_resource', { id: '00000000-0000-4000-8000-000000000000', offset: 0, limit: 100 })] : [read];
+        scene = fixture.scene(value.name, calls);
+        const token = 'native-' + (status.coverage.records.length + fixture.requests.length + 1);
+        status.coverage.current = { path: keyboard.latest.path, mode: value.mode, name: value.name, token };
+        response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ token })); return;
+      }
+      if (request.url === '/coverage/release') {
+        if (!scene?.release || scene.stage !== value.stage) { response.writeHead(409); response.end(); return; }
+        scene.release(); response.writeHead(204); response.end(); return;
+      }
+      if (request.url === '/coverage/record') {
+        const entry = { type: 'native-agent-coverage', time: Date.now(), ...status.coverage.current, ...value };
+        status.coverage.records.push(entry);
+        fs.appendFileSync(destination, JSON.stringify(entry) + '\n');
+        response.writeHead(204); response.end(); return;
+      }
       if (request.url === '/v1/responses') {
         if (request.headers.authorization !== 'Bearer native-diagnostic-only' || value.model !== 'virtual-native-wk') { response.writeHead(403); response.end(); return; }
         response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
@@ -40,6 +78,8 @@ http.createServer((request, response) => {
         if ((status.agent?.time ?? 0) < value.time) status.agent = null;
       }
       if (value.type === 'native-agent') status.agent = value;
+      if (value.type === 'native-coverage-ready') status.coverage.ready = value;
+      if (value.type === 'native-agent-ui') status.coverage.ui = value;
       keyboard.observe(value);
       if (value.type === 'layout-error') status.layoutErrors.push(value);
       response.writeHead(204);

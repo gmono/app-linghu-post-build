@@ -3,6 +3,7 @@ import XCTest
 // 复用原项目的独立 XCTest 宿主；不向应用中注入网页测试接口。
 final class IphoneUITests: XCTestCase {
     private var inspectedApp: XCUIApplication?
+    private var coverageToken = ""
 
     override func tearDownWithError() throws {
         if let app = inspectedApp { capture(app, "结束状态") }
@@ -24,7 +25,12 @@ final class IphoneUITests: XCTestCase {
                 && (launch["pid"] as? Int ?? 0) > 0 && agent["success"] as? Bool == true
                 && (agent["time"] as? Double ?? 0) >= (launch["time"] as? Double ?? .infinity)
         }
-        for (index, label) in ["新建HTML项目", "新建模板项目", "新建直接绘图"].enumerated() {
+        waitForDiagnostic("原生UI虚拟提供商就绪") { value in
+            let ready = (value["coverage"] as? [String: Any])?["ready"] as? [String: Any]
+            let launch = value["launch"] as? [String: Any]
+            return ready?["success"] as? Bool == true && (ready?["time"] as? Double ?? 0) >= (launch?["time"] as? Double ?? .infinity)
+        }
+        for (index, label) in ["新建HTML项目", "新建模板项目", "新建直接绘图", "新建Designer"].enumerated() {
             let create = app.buttons[label].firstMatch
             ready(create, label)
             let bounds = app.frame
@@ -62,6 +68,7 @@ final class IphoneUITests: XCTestCase {
             beginKeyboardDismissal("preview")
             tapWhenReady(app.buttons["切换按住说话"].firstMatch, "键盘切换语音入口")
             tapWhenReady(app.buttons["切换文字输入"].firstMatch, "键盘收起后恢复文字输入")
+            runAgentCoverage(app, mode: "preview")
             let chat = app.buttons["最大化对话"].firstMatch
             ready(chat, "面板内最大化对话")
             chat.tap()
@@ -86,6 +93,7 @@ final class IphoneUITests: XCTestCase {
             beginKeyboardDismissal("chat")
             tapWhenReady(app.buttons["切换按住说话"].firstMatch, "全屏对话切换语音入口")
             tapWhenReady(app.buttons["切换文字输入"].firstMatch, "全屏对话恢复文字输入")
+            runAgentCoverage(app, mode: "chat")
             capture(app, "对话与悬浮预览-" + label)
             maximize.tap()
             ready(app.buttons["关闭对话面板"].firstMatch, "返回对话浮层")
@@ -101,8 +109,123 @@ final class IphoneUITests: XCTestCase {
             XCTAssertEqual(app.state, .runningForeground)
         }
         waitForDiagnostic("手机底栏与键盘布局检查") { ($0["layoutErrors"] as? [Any])?.isEmpty == true }
-        capture(app, "完成三类项目往返")
+        waitForDiagnostic("四类两布局九场景无遗漏") { value in
+            guard let coverage = value["coverage"] as? [String: Any], let records = coverage["records"] as? [[String: Any]], let requests = coverage["requests"] as? [[String: Any]] else { return false }
+            return records.count == 72 && requests.count == 104 && (coverage["errors"] as? [Any])?.isEmpty == true
+        }
+        capture(app, "完成四类项目与完整Agent场景")
         // 冻结的 iPhone plist 仅声明竖屏，不把无法实际旋转的模拟器截图称为横屏验收。
+    }
+
+    private func runAgentCoverage(_ app: XCUIApplication, mode: String) {
+        startScene(app, name: "normal", mode: mode)
+        stage("waiting"); ui("等待响应") { $0["activity"] as? String == "waiting" }; release("waiting")
+        stage("thinking-half"); ui("分段思考") { ($0["thinkingLength"] as? Int ?? 0) > 0 }; release("thinking-half")
+        stage("thinking-full")
+        ui("折叠思考渐隐定高") { ($0["thinkingHeight"] as? Int ?? 0) == 72 && ($0["thinkingMask"] as? String ?? "").contains("gradient") }
+        tapWhenReady(lastButton(app, "展开思考内容"), "展开流式思考")
+        ui("思考全文展开") { $0["thinkingExpanded"] as? Bool == true && ($0["thinkingHeight"] as? Int ?? 0) > 72 }
+        tapWhenReady(app.buttons["收起思考内容"].firstMatch, "收起流式思考")
+        capture(app, "原生思考-" + mode)
+        release("thinking-full")
+        stage("running"); ui("工具执行中") { self.hasTool($0, "web_search", "running") }; release("running")
+        stage("parameters-half"); ui("参数未完即显示卡片") { self.hasTool($0, "read_project", "receiving") }
+        let parameter = lastButton(app, "read_project · 接收参数 · 展开详情")
+        reveal(parameter, app); parameter.tap()
+        ui("接收参数可展开") { (self.tool($0, "read_project")["argumentLength"] as? Int ?? 0) > 0 }
+        release("parameters-half"); stage("parameters-full")
+        ui("接收完整参数") { (self.tool($0, "read_project")["argumentLength"] as? Int ?? 0) > 70 }
+        let close = lastButton(app, "read_project · 接收参数 · 收起详情")
+        reveal(close, app); close.tap(); release("parameters-full")
+        stage("text-half")
+        ui("真实工具结果与正文流") { self.hasTool($0, "read_project", "completed") && self.hasTool($0, "get_snapshot", "completed") && self.hasTool($0, "read_resource", "failed") && $0["text"] as? String == "第一段回复。" }
+        let failed = lastButton(app, "read_resource · 失败 · 展开详情")
+        reveal(failed, app); failed.tap()
+        ui("失败工具参数与结果可展开") { self.tool($0, "read_resource")["hasResult"] as? Bool == true }
+        release("text-half"); stage("text-full")
+        ui("正文逐段显示") { $0["text"] as? String == "第一段回复。第二段回复。" }
+        release("text-full"); finished("第一段回复。第二段回复。")
+        capture(app, "原生工具与正文-" + mode)
+        record("normal", mode)
+        for (name, phase) in [("stop-thinking", "thinking-half"), ("stop-parameters", "parameters-half"), ("stop-running", "running"), ("stop-text", "text-half")] {
+            startScene(app, name: name, mode: mode); stage(phase)
+            ui("停止前确有活动") { $0["stoppable"] as? Bool == true }
+            tapWhenReady(app.buttons["停止当前生成"].firstMatch, "停止当前生成")
+            ui("停止后清理活动与工具终态") { state in
+                state["stoppable"] as? Bool == false && !(state["tools"] as? [[String: Any]] ?? []).contains { ["receiving", "running"].contains($0["status"] as? String ?? "") }
+            }
+            record(name, mode)
+        }
+        startScene(app, name: "interrupt-old", mode: mode); stage("thinking-half")
+        startScene(app, name: "plain", mode: mode); finished("无思考的直接回复")
+        ui("无思考不补造思考区") { ($0["thinkingLabel"] as? String ?? "").isEmpty }; record("interrupt", mode)
+        startScene(app, name: "error", mode: mode)
+        ui("鉴权错误明确结束") { $0["stoppable"] as? Bool == false && ($0["error"] as? String ?? "").contains("虚拟鉴权失败") }; record("error", mode)
+        startScene(app, name: "retry", mode: mode); stage("retry-fragment")
+        ui("断流前片段可见") { $0["text"] as? String == "失败尝试不得重复保留" }; release("retry-fragment")
+        ui("固定间隔重试状态可见") { $0["activity"] as? String == "retrying" }
+        finished("重连后的唯一正文"); record("retry", mode)
+        startScene(app, name: "summary", mode: mode); finished("摘要场景完成")
+        ui("结束摘要不伪造耗时") { $0["thinkingLabel"] as? String == "思考已完成" }; record("summary", mode)
+    }
+
+    private func lastButton(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        let matches = app.buttons.matching(identifier: label)
+        XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 10))
+        return matches.element(boundBy: max(0, matches.count - 1))
+    }
+    private func tool(_ ui: [String: Any], _ name: String) -> [String: Any] {
+        (ui["tools"] as? [[String: Any]] ?? []).first { $0["name"] as? String == name } ?? [:]
+    }
+    private func hasTool(_ ui: [String: Any], _ name: String, _ status: String) -> Bool { tool(ui, name)["status"] as? String == status }
+    private func ui(_ name: String, check: @escaping ([String: Any]) -> Bool) {
+        waitForDiagnostic(name) { value in
+            guard let state = (value["coverage"] as? [String: Any])?["ui"] as? [String: Any] else { return false }
+            return state["token"] as? String == self.coverageToken && check(state)
+        }
+    }
+    private func stage(_ name: String) { waitForDiagnostic("提供商阶段 " + name) { ($0["coverage"] as? [String: Any])?["stage"] as? String == name } }
+    private func release(_ name: String) { _ = post("release", ["stage": name]) }
+    private func record(_ name: String, _ mode: String) { _ = post("record", ["scenario": name, "mode": mode, "token": coverageToken, "passed": true]) }
+    private func finished(_ text: String) { ui("结束并移除生成状态") { $0["stoppable"] as? Bool == false && $0["text"] as? String == text } }
+    private func startScene(_ app: XCUIApplication, name: String, mode: String) {
+        coverageToken = post("start", ["name": name, "mode": mode])["token"] as? String ?? ""
+        XCTAssertFalse(coverageToken.isEmpty)
+        let input = app.textViews.firstMatch; ready(input, "场景输入")
+        input.tap()
+        let previous = input.value as? String ?? ""
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + coverageToken)
+        waitForDiagnostic("实际输入与系统键盘稳定") { value in
+            guard let key = value["latestKeyboard"] as? [String: Any] else { return false }
+            return key["open"] as? Bool == true && key["inputVisible"] as? Bool == true && key["previewStable"] as? Bool == true && key["keyboardSettled"] as? Bool == true
+        }
+        beginKeyboardDismissal(mode)
+        tapWhenReady(app.buttons["切换按住说话"].firstMatch, "场景输入后收键盘")
+        tapWhenReady(app.buttons["切换文字输入"].firstMatch, "场景恢复文字模式")
+        let send = app.buttons[name == "plain" ? "打断并发送" : "发送"].firstMatch
+        tapWhenReady(send, "场景发送")
+    }
+    private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
+        for _ in 0..<8 {
+            if element.exists && element.isHittable { return }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.65)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)))
+        }
+        ready(element, "消息内工具详情")
+    }
+    private func post(_ operation: String, _ body: [String: Any]) -> [String: Any] {
+        let done = expectation(description: "原生虚拟场景 " + operation)
+        var code = 0; var value: [String: Any] = [:]
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:9394/coverage/" + operation)!)
+        request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try! JSONSerialization.data(withJSONObject: body); request.timeoutInterval = 3
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let data = data { value = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:] }
+            done.fulfill()
+        }.resume()
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 4), .completed)
+        XCTAssertTrue([200, 204].contains(code), "虚拟场景控制失败：" + operation + " HTTP " + String(code))
+        return value
     }
 
     private func beginKeyboardDismissal(_ mode: String) {
