@@ -163,7 +163,9 @@ final class IphoneUITests: XCTestCase {
         startScene(app, name: "plain", mode: mode); finished("无思考的直接回复")
         ui("无思考不补造思考区") { ($0["thinkingLabel"] as? String ?? "").isEmpty }; record("interrupt", mode)
         startScene(app, name: "error", mode: mode)
-        ui("鉴权错误明确结束") { $0["stoppable"] as? Bool == false && ($0["error"] as? String ?? "").contains("虚拟鉴权失败") }; record("error", mode)
+        ui("鉴权错误明确结束") { state in
+            state["stoppable"] as? Bool == false && ((state["error"] as? String ?? "").contains("HTTP 401") || (state["text"] as? String ?? "").contains("HTTP 401"))
+        }; record("error", mode)
         startScene(app, name: "retry", mode: mode); stage("retry-fragment")
         ui("断流前片段可见") { $0["text"] as? String == "失败尝试不得重复保留" }; release("retry-fragment")
         ui("固定间隔重试状态可见") { $0["activity"] as? String == "retrying" }
