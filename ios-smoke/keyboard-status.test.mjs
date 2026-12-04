@@ -33,3 +33,14 @@ test('未稳定的模式不能结束验收，下一次打开恢复严格输入�
   assert(tracker.beginDismissal('preview')); event({ open: false });
   event({ inputVisible: false }); assert.equal(status.keyboardCases.length, 0);
 });
+
+test('HTTP乱序不能让旧的未稳定采样覆盖较新的稳定键盘，新的遮挡仍撤销通过', () => {
+  const { status, tracker, event } = fixture();
+  event({ time: 200 });
+  event({ time: 100, keyboardSettled: false });
+  assert.equal(tracker.latest.time, 200);
+  assert(tracker.beginDismissal('preview'));
+  event({ time: 300, previewStable: false });
+  assert.equal(status.keyboardCases.length, 0);
+  assert.equal(tracker.beginDismissal('preview'), false);
+});

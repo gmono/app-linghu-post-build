@@ -73,13 +73,14 @@ http.createServer((request, response) => {
         value.time = Date.now();
       }
       fs.appendFileSync(destination, JSON.stringify(value) + '\n');
-      if (value.type === 'native-launch') {
+      // 原始事件按到达顺序保留；实时指针按源采样时间推进，防止并行HTTP乱序回退UI。
+      if (value.type === 'native-launch' && value.time >= (status.launch?.time ?? 0)) {
         status.launch = value;
         if ((status.agent?.time ?? 0) < value.time) status.agent = null;
       }
-      if (value.type === 'native-agent') status.agent = value;
-      if (value.type === 'native-coverage-ready') status.coverage.ready = value;
-      if (value.type === 'native-agent-ui') status.coverage.ui = value;
+      if (value.type === 'native-agent' && value.time >= (status.launch?.time ?? 0) && value.time >= (status.agent?.time ?? 0)) status.agent = value;
+      if (value.type === 'native-coverage-ready' && value.time >= (status.launch?.time ?? 0) && value.time >= (status.coverage.ready?.time ?? 0)) status.coverage.ready = value;
+      if (value.type === 'native-agent-ui' && value.time >= (status.coverage.ui?.time ?? 0)) status.coverage.ui = value;
       keyboard.observe(value);
       if (value.type === 'layout-error') status.layoutErrors.push(value);
       response.writeHead(204);

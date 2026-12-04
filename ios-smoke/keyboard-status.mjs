@@ -15,6 +15,8 @@ export class KeyboardStatus {
 
   observe(event) {
     if (event.type !== 'keyboard') return;
+    // 观察器的独立HTTP请求可能乱序；原始日志照存，旧采样不能覆盖最新状态。
+    if (event.time < this.latest?.time) return;
     const key = event.path + '|' + event.mode;
     const previous = this.states.get(key);
     const state = { open: event.open, dismissing: event.open && previous?.open ? previous.dismissing : false };

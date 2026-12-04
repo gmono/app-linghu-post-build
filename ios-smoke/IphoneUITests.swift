@@ -241,18 +241,22 @@ final class IphoneUITests: XCTestCase {
     private func beginKeyboardDismissal(_ mode: String) {
         let done = expectation(description: "记录主动收键盘阶段")
         var accepted = false
+        var status = 0
+        var failure = ""
         var request = URLRequest(url: URL(string: "http://127.0.0.1:9394/events")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try! JSONSerialization.data(withJSONObject: ["type": "native-keyboard-dismissal", "mode": mode])
         request.timeoutInterval = 3
-        let task = URLSession.shared.dataTask(with: request) { _, response, _ in
-            accepted = (response as? HTTPURLResponse)?.statusCode == 204
+        let task = URLSession.shared.dataTask(with: request) { _, response, error in
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            failure = error?.localizedDescription ?? ""
+            accepted = status == 204
             done.fulfill()
         }
         task.resume()
         XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 4), .completed)
-        XCTAssertTrue(accepted, "只有键盘持续稳定通过后才能主动结束输入阶段")
+        XCTAssertTrue(accepted, "只有键盘持续稳定通过后才能主动结束输入阶段：HTTP " + String(status) + " " + failure)
     }
 
     private func waitForDiagnostic(_ name: String, check: @escaping ([String: Any]) -> Bool) {
