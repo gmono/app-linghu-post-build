@@ -61,7 +61,10 @@ final class IphoneUITests: XCTestCase {
             ready(input, "对话输入")
             input.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "没有弹出真实系统键盘")
-            input.typeText("keyboard check")
+            let keyboardProbe = "keyboard check"
+            input.typeText(keyboardProbe)
+            // 保持同一次焦点与尾部光标清理探针；重新挂载输入后光标可能回到开头。
+            input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: keyboardProbe.count))
             waitForDiagnostic("键盘避让与全屏预览稳定") { ($0["keyboardPaths"] as? [String])?.count == index + 1 }
             capture(app, "系统键盘-" + label)
             // 切换语音入口关闭键盘，不调用系统识别或伪造语音结果。
@@ -194,7 +197,12 @@ final class IphoneUITests: XCTestCase {
         let input = app.textViews.firstMatch; ready(input, "场景输入")
         input.tap()
         let previous = input.value as? String ?? ""
-        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + coverageToken)
+        XCTAssertTrue(previous.isEmpty || previous == input.placeholderValue, "场景开始前输入有残留：" + previous)
+        input.typeText(coverageToken)
+        let tokenEntered = expectation(for: NSPredicate { _, _ in
+            input.value as? String == self.coverageToken
+        }, evaluatedWith: input)
+        XCTAssertEqual(XCTWaiter.wait(for: [tokenEntered], timeout: 10), .completed, "必须发送准确场景标记，不能把旧文本与新标记拼接")
         waitForDiagnostic("实际输入与系统键盘稳定") { value in
             guard let key = value["latestKeyboard"] as? [String: Any] else { return false }
             return key["open"] as? Bool == true && key["inputVisible"] as? Bool == true && key["previewStable"] as? Bool == true && key["keyboardSettled"] as? Bool == true
