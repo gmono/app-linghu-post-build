@@ -167,6 +167,20 @@ jobs:
           run('lipo',[app+'/'+executable,'-verify_arch','x86_64']);
           const results=[];
           const pause=ms=>new Promise(r=>setTimeout(r,ms));
+          async function recordLaunch(marker){
+            const body=JSON.stringify(marker);
+            for(;;){
+              let marked;
+              try{marked=await fetch('http://127.0.0.1:9394/events',{method:'POST',headers:{'Content-Type':'application/json'},body,signal:AbortSignal.timeout(10000)});}
+              catch(error){
+                if(!/ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|TimeoutError|AbortError/.test(String(error.name)+' '+String(error.cause?.code)))throw error;
+                console.error('原生启动标记网络失败，固定5秒重试同一时间与PID，不重新启动应用。');
+                await pause(5000);continue;
+              }
+              if(marked.status!==204)throw Error('无法记录当前原生启动：HTTP '+marked.status+'，不能复用旧配置事件');
+              return;
+            }
+          }
           for(const [stage,ascii,permissions] of [['baseline',false,false],['ascii-only',true,false],['ascii-permissions',true,true]]){
             const root=path.join(process.env.RUNNER_TEMP,'linghu-'+stage);
             const copy=path.join(root,ascii?'LinghuPost.app':path.basename(app));
@@ -184,8 +198,7 @@ jobs:
             const launched=spawnSync('xcrun',['simctl','launch',device,bundle],{encoding:'utf8'});
             fs.writeFileSync(path.join(report,stage+'-launch.txt'),(launched.stdout||'')+(launched.stderr||''));
             const pid=Number((launched.stdout||'').trim().match(/:\s*(\d+)$/)?.[1]);
-            const marked=await fetch('http://127.0.0.1:9394/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'native-launch',stage,time:launchTime,pid:pid||null,bundle,sourceCommit:fs.readFileSync(path.join(report,'source-commit.txt'),'utf8').trim()})});
-            if(marked.status!==204)throw Error('无法记录当前原生启动，不能复用旧配置事件');
+            await recordLaunch({type:'native-launch',stage,time:launchTime,pid:pid||null,bundle,sourceCommit:fs.readFileSync(path.join(report,'source-commit.txt'),'utf8').trim()});
             let alive=!!pid;
             for(let second=0;second<45&&alive;second++){await pause(1000);try{process.kill(pid,0)}catch{alive=false}}
             spawnSync('xcrun',['simctl','io',device,'screenshot',path.join(report,stage+'.png')]);
