@@ -35,14 +35,16 @@ final class InputEventProbe: XCTestCase {
     }
     private func observe(_ app: XCUIApplication, _ name: String) {
         var samples = [[String: Any]]()
-        for _ in 0..<40 {
+        let end = Date().addingTimeInterval(10)
+        repeat {
             let keyboard = app.keyboards.firstMatch
-            let rect = keyboard.exists ? keyboard.frame : .zero
-            samples.append(["time": Date().timeIntervalSince1970, "keyboard": keyboard.exists,
+            let exists = keyboard.exists
+            let rect = exists ? keyboard.frame : .zero
+            samples.append(["time": Date().timeIntervalSince1970, "keyboard": exists,
                 "frame": [rect.minX, rect.minY, rect.width, rect.height],
                 "expanded": app.buttons["收起对话"].firstMatch.exists])
-            Thread.sleep(forTimeInterval: 0.2)
-        }
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < end
         let data = try! JSONSerialization.data(withJSONObject: samples, options: .prettyPrinted)
         let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
         attachment.name = name + "-系统键盘采样"; attachment.lifetime = .keepAlways; add(attachment)
@@ -51,7 +53,7 @@ final class InputEventProbe: XCTestCase {
     private func capture(_ app: XCUIApplication, _ name: String) {
         let tree = XCTAttachment(string: app.debugDescription)
         tree.name = name + "-原生层级"; tree.lifetime = .keepAlways; add(tree)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = name; screenshot.lifetime = .keepAlways; add(screenshot)
+        // 首轮在系统截图请求超时，尚未执行手势；本专项只采集事件与层级，避免截图阻断输入调查。
+        // 正式UI验收仍由原有iphone-launch流程保留系统截图，不能用本探针替代。
     }
 }
