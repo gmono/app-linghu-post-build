@@ -54,7 +54,8 @@ final class InputEventProbe: XCTestCase {
             let rect = exists ? keyboard.frame : .zero
             samples.append(["time": Date().timeIntervalSince1970, "keyboard": exists,
                 "frame": [rect.minX, rect.minY, rect.width, rect.height],
-                "expanded": app.buttons["收起对话"].firstMatch.exists])
+                // aria-modal可能使外层导航按钮退出AX树，按钮缺失不能代表面板已关闭；实际状态以JS data-panel为准。
+                "collapseButtonAccessible": app.buttons["收起对话"].firstMatch.exists])
             Thread.sleep(forTimeInterval: 0.5)
         } while Date() < end
         let data = try! JSONSerialization.data(withJSONObject: samples, options: .prettyPrinted)
