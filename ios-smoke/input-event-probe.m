@@ -18,7 +18,8 @@ static void findViews(UIView *view, NSMutableArray *found) {
 }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
   if(![message.body isKindOfClass:NSDictionary.class])return;
-  [self write:@{@"nativeTime":@([NSDate date].timeIntervalSince1970),@"window":box(self.web.window.bounds),@"webview":box(self.web.frame),@"contentOffset":@{@"x":@(self.web.scrollView.contentOffset.x),@"y":@(self.web.scrollView.contentOffset.y)},@"event":message.body}];
+  UIScreen *screen=self.web.window.windowScene.screen?:UIScreen.mainScreen;
+  [self write:@{@"nativeTime":@([NSDate date].timeIntervalSince1970),@"window":box(self.web.window.bounds),@"windowAccessibility":box(self.web.window.accessibilityFrame),@"webview":box(self.web.frame),@"webviewAccessibility":box(self.web.accessibilityFrame),@"screen":@{@"bounds":box(screen.bounds),@"nativeBounds":box(screen.nativeBounds),@"scale":@(screen.scale),@"nativeScale":@(screen.nativeScale)},@"contentOffset":@{@"x":@(self.web.scrollView.contentOffset.x),@"y":@(self.web.scrollView.contentOffset.y)},@"event":message.body}];
 }
 @end
 static InputEventProbe *probe;

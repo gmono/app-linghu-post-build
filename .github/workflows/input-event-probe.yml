@@ -34,8 +34,20 @@ jobs:
           if(manifest.instrumented!==true||manifest.file!=='simulator-app.zip'||!/^[a-f0-9]{40}$/.test(manifest.sourceCommit))throw Error('归档清单无效');
           if(crypto.createHash('sha256').update(fs.readFileSync('tmp/program/simulator-app.zip')).digest('hex')!==manifest.sha256)throw Error('程序哈希不匹配');
           fs.copyFileSync('tmp/program/manifest.json','tmp/result/program-manifest.json');
+          fs.appendFileSync(process.env.GITHUB_ENV,'PROBE_SOURCE='+manifest.sourceCommit+'\n');
           NODE
           ditto -x -k tmp/program/simulator-app.zip tmp/app
+      - name: 只读取同源码的虚拟提供商依赖
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.PROBE_SOURCE }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: tmp/source
+          sparse-checkout: tests/helpers/agent-stream-fixture.mjs
+          sparse-checkout-cone-mode: false
       - name: 编译独立观察器并安装诊断副本
         run: |
           set -euo pipefail
@@ -56,7 +68,14 @@ jobs:
           codesign --force --sign - "$app/input-event-probe.dylib"
           codesign --force --sign - "$app"
           xcrun simctl install "$device" "$app"
-          node ios-smoke/runtime-sink.mjs "$PWD/tmp/result/runtime-events.jsonl" > tmp/result/runtime-sink.log 2>&1 &
+      - name: 检查本机虚拟接收器就绪
+        working-directory: tmp/source
+        run: |
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/ios-smoke/runtime-sink.mjs" "$GITHUB_WORKSPACE/tmp/result/runtime-events.jsonl" > "$GITHUB_WORKSPACE/tmp/result/runtime-sink.log" 2>&1 &
+          for attempt in {1..30}; do curl --fail --silent http://127.0.0.1:9394/status >/dev/null && exit 0; sleep 1; done
+          cat "$GITHUB_WORKSPACE/tmp/result/runtime-sink.log"
+          exit 1
       - name: 原生触摸、焦点与遮罩事件观测
         run: |
           set -euo pipefail
