@@ -13,6 +13,18 @@ final class InputEventProbe: XCTestCase {
         XCTAssertTrue(create.waitForExistence(timeout: 35))
         Thread.sleep(forTimeInterval: 5)
         capture(app, "首页")
+        // 仅本只读调查控制：原生AX曾返回1/3坐标，禁止乘比例修正或继续在错误坐标上点击。
+        // 保存原现场后，只允许同包重启一次再比较；这不是冷启动验收，也不消除首次失败。
+        if abs(app.windows.firstMatch.frame.width - app.frame.width) > 2 {
+            recordCoordinates(app, "首次坐标异常")
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(create.waitForExistence(timeout: 35))
+            Thread.sleep(forTimeInterval: 5)
+            capture(app, "同包重启后首页")
+        }
+        recordCoordinates(app, "输入调查前坐标")
+        XCTAssertEqual(app.windows.firstMatch.frame.width, app.frame.width, accuracy: 2, "原生AX与应用坐标仍不符，停止点击，不做比例绕过")
         create.tap()
         let expand = app.buttons["展开对话"].firstMatch
         XCTAssertTrue(expand.waitForExistence(timeout: 30))
@@ -55,5 +67,15 @@ final class InputEventProbe: XCTestCase {
         tree.name = name + "-原生层级"; tree.lifetime = .keepAlways; add(tree)
         // 首轮在系统截图请求超时，尚未执行手势；本专项只采集事件与层级，避免截图阻断输入调查。
         // 正式UI验收仍由原有iphone-launch流程保留系统截图，不能用本探针替代。
+    }
+    private func recordCoordinates(_ app: XCUIApplication, _ name: String) {
+        let frame = app.frame, window = app.windows.firstMatch.frame
+        let value: [String: Any] = ["time": Date().timeIntervalSince1970,
+            "application": [frame.minX, frame.minY, frame.width, frame.height],
+            "window": [window.minX, window.minY, window.width, window.height],
+            "productAcceptance": false]
+        let data = try! JSONSerialization.data(withJSONObject: value, options: .prettyPrinted)
+        let item = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+        item.name = name; item.lifetime = .keepAlways; add(item)
     }
 }
