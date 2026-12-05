@@ -1,0 +1,51 @@
+// 仅注入隔离模拟器的只读观察器；不读取输入文本、消息、配置或凭据，不改变事件默认行为。
+(() => {
+  if (window.__linghuInputEventObserver) return;
+  window.__linghuInputEventObserver = true;
+  let sequence = 0;
+  const describe = node => node instanceof Element ? {
+    tag: node.tagName, id: node.id, class: String(node.className).slice(0, 160),
+    label: node.getAttribute('aria-label'), rect: node.getBoundingClientRect().toJSON(),
+  } : { tag: node?.nodeName ?? null };
+  const active = () => {
+    let node = document.activeElement;
+    while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
+    return describe(node);
+  };
+  const state = () => {
+    const root = document.querySelector('.mobile-editor');
+    return {
+      panel: root?.dataset.panel, mode: root?.dataset.mode, active: active(),
+      innerHeight, viewport: { height: visualViewport.height, top: visualViewport.offsetTop, scale: visualViewport.scale },
+      documentScroll: document.scrollingElement.scrollTop,
+      conversation: describe(document.querySelector('.mobile-conversation')),
+      input: describe(document.querySelector('ion-textarea textarea') ?? document.querySelector('ion-textarea')?.shadowRoot?.querySelector('textarea')),
+    };
+  };
+  const emit = (kind, details = {}) => window.webkit.messageHandlers.linghuInputEvent.postMessage(JSON.parse(JSON.stringify({
+    sequence: ++sequence, time: Date.now(), kind, ...details, ...state(),
+  })));
+  const record = phase => event => {
+    const touch = event.changedTouches?.[0];
+    const x = event.clientX ?? touch?.clientX, y = event.clientY ?? touch?.clientY;
+    emit(event.type, {
+      phase, trusted: event.isTrusted, prevented: event.defaultPrevented,
+      pointerId: event.pointerId, pointerType: event.pointerType, x, y,
+      target: describe(event.target), path: event.composedPath().slice(0, 8).map(describe),
+      hit: Number.isFinite(x) && Number.isFinite(y) ? describe(document.elementFromPoint(x, y)) : null,
+      related: describe(event.relatedTarget),
+    });
+  };
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click', 'focusin', 'focusout']) {
+    document.addEventListener(type, record('capture'), { capture: true, passive: true });
+    document.addEventListener(type, record('bubble'), { passive: true });
+  }
+  visualViewport.addEventListener('resize', () => emit('viewport-resize'), { passive: true });
+  visualViewport.addEventListener('scroll', () => emit('viewport-scroll'), { passive: true });
+  new MutationObserver(records => {
+    for (const record of records) if (record.target.matches?.('.mobile-editor, .mobile-conversation')) {
+      emit('layout-attribute', { attribute: record.attributeName, oldValue: record.oldValue, node: describe(record.target) });
+    }
+  }).observe(document.documentElement, { attributes: true, subtree: true, attributeOldValue: true, attributeFilter: ['data-panel', 'data-mode', 'data-keyboard'] });
+  emit('observer-ready');
+})();

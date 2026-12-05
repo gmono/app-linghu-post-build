@@ -1,0 +1,86 @@
+name: iPhone 输入与遮罩只读事件诊断
+on:
+  workflow_dispatch:
+    inputs:
+      simulator_run:
+        description: 已归档的同源码模拟器运行编号
+        required: true
+        default: '47446525130'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      GH_TOKEN: ${{ github.token }}
+      PROGRAM_RUN: ${{ inputs.simulator_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 取回并核对现有程序，不重新编译应用
+        run: |
+          set -euo pipefail
+          [[ "$PROGRAM_RUN" =~ ^[0-9]+$ ]]
+          mkdir -p tmp/program tmp/app tmp/result
+          until gh run download "$PROGRAM_RUN" --repo gmono/app-linghu-post-build --name iphone-simulator-program --dir tmp/program; do sleep 5; done
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import crypto from 'node:crypto';
+          const manifest=JSON.parse(fs.readFileSync('tmp/program/manifest.json'));
+          if(manifest.instrumented!==true||manifest.file!=='simulator-app.zip'||!/^[a-f0-9]{40}$/.test(manifest.sourceCommit))throw Error('归档清单无效');
+          if(crypto.createHash('sha256').update(fs.readFileSync('tmp/program/simulator-app.zip')).digest('hex')!==manifest.sha256)throw Error('程序哈希不匹配');
+          fs.copyFileSync('tmp/program/manifest.json','tmp/result/program-manifest.json');
+          NODE
+          ditto -x -k tmp/program/simulator-app.zip tmp/app
+      - name: 编译独立观察器并安装诊断副本
+        run: |
+          set -euo pipefail
+          xcrun --sdk iphonesimulator clang -arch x86_64 -mios-simulator-version-min=15.0 -fobjc-arc -fblocks -dynamiclib -framework UIKit -framework WebKit ios-smoke/input-event-probe.m -o tmp/input-event-probe.dylib
+          device=$(xcrun simctl list devices available -j | ruby -rjson -e 'd=JSON.parse(STDIN.read)["devices"].values.flatten.find{|x|x["isAvailable"]&&x["name"]=="iPhone 16 Pro"};abort "缺少iPhone" unless d;puts d["udid"]')
+          echo "PROBE_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          app=$(find tmp/app -maxdepth 3 -name '*.app' -type d | head -1)
+          cp -R "$app" tmp/LinghuPost.app
+          app="$PWD/tmp/LinghuPost.app"
+          old=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          mv "$app/$old" "$app/LinghuPost"
+          /usr/libexec/PlistBuddy -c 'Set CFBundleExecutable LinghuPost' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add NSMicrophoneUsageDescription string 按住说话时使用麦克风。' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add NSSpeechRecognitionUsageDescription string 使用系统语音识别。' "$app/Info.plist"
+          cp tmp/input-event-probe.dylib ios-smoke/input-event-observer.js "$app/"
+          codesign --force --sign - "$app/input-event-probe.dylib"
+          codesign --force --sign - "$app"
+          xcrun simctl install "$device" "$app"
+          node ios-smoke/runtime-sink.mjs "$PWD/tmp/result/runtime-events.jsonl" > tmp/result/runtime-sink.log 2>&1 &
+      - name: 原生触摸、焦点与遮罩事件观测
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cp ios-smoke/Host.swift ios-smoke/project.yml tmp/result/
+          cp ios-smoke/InputEventProbe.swift tmp/result/IphoneUITests.swift
+          xcodegen generate --spec tmp/result/project.yml --project tmp/result
+          xcodebuild test -project tmp/result/LinghuIphoneSmoke.xcodeproj -scheme LinghuIphoneSmoke -destination "platform=iOS Simulator,id=$PROBE_DEVICE" -derivedDataPath "$RUNNER_TEMP/linghu-keyboard-ui" -resultBundlePath "$PWD/tmp/result/UI.xcresult" CODE_SIGN_IDENTITY=- | tee tmp/result/xctest.log
+      - name: 取回原生几何及交互附件
+        if: always()
+        run: |
+          container=$(xcrun simctl get_app_container "$PROBE_DEVICE" com.linghu.post data)
+          cp "$container"/Documents/input-events.jsonl tmp/result/ || true
+          if [[ -d tmp/result/UI.xcresult ]]; then
+            xcrun xcresulttool export attachments --path tmp/result/UI.xcresult --output-path tmp/result/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: input-event-probe
+          path: |
+            tmp/result/*.json
+            tmp/result/*.jsonl
+            tmp/result/*.log
+            tmp/result/screenshots/
+          if-no-files-found: error
+          retention-days: 7
