@@ -317,7 +317,15 @@ final class IphoneUITests: XCTestCase {
 
     private func ready(_ element: XCUIElement, _ name: String) {
         let condition = expectation(for: NSPredicate { _, _ in
-            element.exists && element.isEnabled && element.isHittable
+            guard element.exists && element.isEnabled, let app = self.inspectedApp else { return false }
+            let frame = element.frame
+            let viewport = app.frame
+            // Ionic入场期间AX会先暴露整个位于屏幕外的按钮；此时isHittable不是返回false，
+            // 而是抛Activation point invalid。先等待真实几何可见，再保留原生命中检查。
+            guard frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite,
+                  frame.width > 0 && frame.height > 0,
+                  viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return false }
+            return element.isHittable
         }, evaluatedWith: element)
         let result = XCTWaiter.wait(for: [condition], timeout: 30)
         if result != .completed, let app = inspectedApp { capture(app, "失败-" + name) }
