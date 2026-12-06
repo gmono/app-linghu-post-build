@@ -281,21 +281,31 @@ final class IphoneUITests: XCTestCase {
 
     private func waitForDiagnostic(_ name: String, check: @escaping ([String: Any]) -> Bool) {
         let deadline = Date().addingTimeInterval(25)
+        let began = ProcessInfo.processInfo.systemUptime
+        var attempts = 0
+        NSLog("诊断等待开始：%@，uptime=%.3f", name, began)
         while Date() < deadline {
+            attempts += 1
             let done = expectation(description: name)
             var valid = false
+            var detail = "尚未回调"
+            let polledAt = ProcessInfo.processInfo.systemUptime
             var request = URLRequest(url: URL(string: "http://127.0.0.1:9394/status")!)
             request.timeoutInterval = 2
-            let task = URLSession.shared.dataTask(with: request) { data, _, _ in
+            let task = URLSession.shared.dataTask(with: request) { data, response, error in
                 if let data = data, let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { valid = check(value) }
+                detail = "HTTP=\((response as? HTTPURLResponse)?.statusCode ?? 0)，bytes=\(data?.count ?? 0)，error=\(error?.localizedDescription ?? "")"
                 done.fulfill()
             }
             task.resume()
             let received = XCTWaiter.wait(for: [done], timeout: 3) == .completed
             if !received { task.cancel() }
-            if received && valid { return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - polledAt
+            if elapsed > 1 || !received { NSLog("诊断轮询：%@，耗时=%.3f，received=%@，valid=%@，%@", name, elapsed, String(received), String(valid), detail) }
+            if received && valid { NSLog("诊断等待通过：%@，耗时=%.3f，次数=%d", name, ProcessInfo.processInfo.systemUptime - began, attempts); return }
             Thread.sleep(forTimeInterval: 0.2)
         }
+        NSLog("诊断等待失败：%@，耗时=%.3f，次数=%d", name, ProcessInfo.processInfo.systemUptime - began, attempts)
         XCTFail("原生运行证据未通过：" + name)
     }
 

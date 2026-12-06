@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { KeyboardStatus } from './keyboard-status.mjs';
+import { observeRuntimeTiming } from './runtime-timing.mjs';
 
 const destination = process.argv[2];
 if (!destination) throw Error('缺少诊断日志路径');
+observeRuntimeTiming(value => process.stdout.write(JSON.stringify(value) + '\n'));
 const status = { launch: null, agent: null, page: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
 const keyboard = new KeyboardStatus(status);
 // 从私有checkout复用虚拟Responses/Files；公开工具不复制应用源码，不接外部模型。
