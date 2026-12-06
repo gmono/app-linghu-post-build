@@ -30,6 +30,7 @@ final class IphoneUITests: XCTestCase {
             let launch = value["launch"] as? [String: Any]
             return ready?["success"] as? Bool == true && (ready?["time"] as? Double ?? 0) >= (launch?["time"] as? Double ?? .infinity)
         }
+        waitForHomePage()
         for (index, label) in ["新建HTML项目", "新建模板项目", "新建直接绘图", "新建Designer"].enumerated() {
             let create = app.buttons[label].firstMatch
             ready(create, label)
@@ -108,6 +109,9 @@ final class IphoneUITests: XCTestCase {
             tapWhenReady(app.buttons["切换文字输入"].firstMatch, "浮层恢复文字输入")
             ready(back, "返回首页")
             back.tap()
+            // pathname先变而Ionic仍在退出动画；过早查询WKWebView AX命中会直接抛异常。
+            // 使用包内既有只读ui-state确认编辑页退出，再保留原生isHittable断言和实际tap。
+            waitForHomePage()
             ready(app.buttons["新建HTML项目"].firstMatch, "返回后的创建入口")
             XCTAssertEqual(app.state, .runningForeground)
         }
@@ -257,6 +261,14 @@ final class IphoneUITests: XCTestCase {
         task.resume()
         XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 4), .completed)
         XCTAssertTrue(accepted, "只有键盘持续稳定通过后才能主动结束输入阶段：HTTP " + String(status) + " " + failure)
+    }
+
+    private func waitForHomePage() {
+        waitForDiagnostic("首页路由与编辑页退出完成") { value in
+            guard let page = value["page"] as? [String: Any], let launch = value["launch"] as? [String: Any] else { return false }
+            return page["path"] as? String == "/home" && page["editor"] as? Bool == false
+                && (page["time"] as? Double ?? 0) >= (launch["time"] as? Double ?? .infinity)
+        }
     }
 
     private func waitForDiagnostic(_ name: String, check: @escaping ([String: Any]) -> Bool) {

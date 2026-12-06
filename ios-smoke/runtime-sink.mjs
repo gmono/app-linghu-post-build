@@ -6,7 +6,7 @@ import { KeyboardStatus } from './keyboard-status.mjs';
 
 const destination = process.argv[2];
 if (!destination) throw Error('缺少诊断日志路径');
-const status = { launch: null, agent: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
+const status = { launch: null, agent: null, page: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
 const keyboard = new KeyboardStatus(status);
 // 从私有checkout复用虚拟Responses/Files；公开工具不复制应用源码，不接外部模型。
 const { startAgentStreamFixture, functionCall, fixtureKey, fixtureModel } = await import(pathToFileURL(path.resolve('tests/helpers/agent-stream-fixture.mjs')));
@@ -79,6 +79,7 @@ http.createServer((request, response) => {
         if ((status.agent?.time ?? 0) < value.time) status.agent = null;
       }
       if (value.type === 'native-agent' && value.time >= (status.launch?.time ?? 0) && value.time >= (status.agent?.time ?? 0)) status.agent = value;
+      if (value.type === 'ui-state' && value.time >= (status.launch?.time ?? 0) && value.time >= (status.page?.time ?? 0)) status.page = value;
       if (value.type === 'native-coverage-ready' && value.time >= (status.launch?.time ?? 0) && value.time >= (status.coverage.ready?.time ?? 0)) status.coverage.ready = value;
       if (value.type === 'native-agent-ui' && value.time >= (status.coverage.ui?.time ?? 0)) status.coverage.ui = value;
       keyboard.observe(value);
