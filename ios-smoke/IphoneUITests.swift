@@ -202,6 +202,10 @@ final class IphoneUITests: XCTestCase {
         XCTAssertFalse(coverageToken.isEmpty)
         let input = app.textViews.firstMatch; ready(input, "场景输入")
         input.tap()
+        // 先等真实键盘和本输入区域稳定，避免在WK输入模式/布局转换期间投递整段文字。
+        // 保留输入后逐字相等的断言，不以结束截图中的迟到正确值冒充通过。
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "场景输入没有弹出真实系统键盘")
+        waitForInputKeyboard()
         let previous = input.value as? String ?? ""
         XCTAssertTrue(previous.isEmpty || previous == input.placeholderValue, "场景开始前输入有残留：" + previous)
         input.typeText(coverageToken)
@@ -209,10 +213,7 @@ final class IphoneUITests: XCTestCase {
             input.value as? String == self.coverageToken
         }, evaluatedWith: input)
         XCTAssertEqual(XCTWaiter.wait(for: [tokenEntered], timeout: 10), .completed, "必须发送准确场景标记，不能把旧文本与新标记拼接")
-        waitForDiagnostic("实际输入与系统键盘稳定") { value in
-            guard let key = value["latestKeyboard"] as? [String: Any] else { return false }
-            return key["open"] as? Bool == true && key["inputVisible"] as? Bool == true && key["previewStable"] as? Bool == true && key["keyboardSettled"] as? Bool == true
-        }
+        waitForInputKeyboard()
         beginKeyboardDismissal(mode)
         tapWhenReady(app.buttons["切换按住说话"].firstMatch, "场景输入后收键盘")
         tapWhenReady(app.buttons["切换文字输入"].firstMatch, "场景恢复文字模式")
@@ -261,6 +262,13 @@ final class IphoneUITests: XCTestCase {
         task.resume()
         XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 4), .completed)
         XCTAssertTrue(accepted, "只有键盘持续稳定通过后才能主动结束输入阶段：HTTP " + String(status) + " " + failure)
+    }
+
+    private func waitForInputKeyboard() {
+        waitForDiagnostic("实际输入与系统键盘稳定") { value in
+            guard let key = value["latestKeyboard"] as? [String: Any] else { return false }
+            return key["open"] as? Bool == true && key["inputVisible"] as? Bool == true && key["previewStable"] as? Bool == true && key["keyboardSettled"] as? Bool == true
+        }
     }
 
     private func waitForHomePage() {
