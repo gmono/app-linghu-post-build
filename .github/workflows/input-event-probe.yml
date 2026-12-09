@@ -46,7 +46,9 @@ jobs:
           persist-credentials: false
           show-progress: false
           path: tmp/source
-          sparse-checkout: tests/helpers/agent-stream-fixture.mjs
+          sparse-checkout: |
+            tests/helpers/agent-stream-fixture.mjs
+            tests/helpers/png-pixel.mjs
           sparse-checkout-cone-mode: false
       - name: 编译独立观察器并安装诊断副本
         run: |
