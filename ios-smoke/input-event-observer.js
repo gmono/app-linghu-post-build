@@ -3,6 +3,16 @@
   if (window.__linghuInputEventObserver) return;
   window.__linghuInputEventObserver = true;
   const control = window.__linghuChatControl ?? 'none';
+  if (control === 'background-icon') {
+    // AX异常宽高386/98恰为子图标的maxX/maxY；对照无子节点的同图标绘制。
+    const apply = () => document.querySelectorAll('.mobile-floating-chat-button ion-icon').forEach(icon => {
+      const svg = icon.shadowRoot?.querySelector('svg'); if (!svg) return;
+      const button = icon.parentElement;
+      Object.assign(button.style,{backgroundImage:'url("data:image/svg+xml,'+encodeURIComponent(svg.outerHTML)+'")',backgroundSize:'24px 24px',backgroundRepeat:'no-repeat',backgroundPosition:'center'});
+      icon.remove();
+    });
+    setInterval(apply,100);apply();
+  }
   if (control === 'no-controls') {
     // 唯一变量：移除到隐藏对话框的AX关系；保留按钮、aria-expanded、图标与原生命中断言。
     const apply = () => document.querySelectorAll('.mobile-floating-chat-button[aria-controls]').forEach(button=>button.removeAttribute('aria-controls'));
