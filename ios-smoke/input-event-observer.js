@@ -3,6 +3,21 @@
   if (window.__linghuInputEventObserver) return;
   window.__linghuInputEventObserver = true;
   const control = window.__linghuChatControl ?? 'none';
+  if (control === 'css-icon') {
+    // 唯一变量：同一图标作为CSS mask绘制，不创建SVG辅助功能子树。
+    // 不改变按钮44px尺寸、transform、aria-controls、手势、原生命中或点击断言。
+    const apply = () => document.querySelectorAll('.mobile-floating-chat-button ion-icon').forEach(icon => {
+      const svg = icon.shadowRoot?.querySelector('svg');
+      if (!svg) return;
+      const span = document.createElement('span');
+      span.setAttribute('aria-hidden','true');
+      const uri = 'url("data:image/svg+xml,' + encodeURIComponent(svg.outerHTML) + '")';
+      Object.assign(span.style,{display:'block',width:'24px',height:'24px',background:'currentColor',maskImage:uri,webkitMaskImage:uri,maskSize:'contain',webkitMaskSize:'contain',pointerEvents:'none'});
+      icon.replaceWith(span);
+    });
+    setInterval(apply,100);
+    apply();
+  }
   if (control === 'icon-hidden') {
     // 唯一对照变量：已有文字标签的按钮不再把装饰图标作为单独的AX图像。
     const apply = () => document.querySelectorAll('.mobile-floating-chat-button ion-icon:not([aria-hidden="true"])').forEach(node => node.setAttribute('aria-hidden', 'true'));
