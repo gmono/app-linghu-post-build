@@ -28,6 +28,11 @@ final class InputEventProbe: XCTestCase {
         create.tap()
         let expand = app.buttons["展开对话"].firstMatch
         XCTAssertTrue(expand.waitForExistence(timeout: 30))
+        capture(app, "展开前原生命中框")
+        let frame = expand.frame
+        let bounds = XCTAttachment(string: "chatFrame=\(frame); appFrame=\(app.frame); hittable=\(expand.isHittable)")
+        bounds.name = "聊天按钮原生范围"; bounds.lifetime = .keepAlways; add(bounds)
+        XCTAssertTrue(app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)), "聊天按钮原生范围中心仍在窗口外，不以边缘点击绕过")
         expand.tap()
         let collapse = app.buttons["收起对话"].firstMatch
         XCTAssertTrue(collapse.waitForExistence(timeout: 15))
