@@ -3,6 +3,18 @@
   if (window.__linghuInputEventObserver) return;
   window.__linghuInputEventObserver = true;
   const control = window.__linghuChatControl ?? 'none';
+  if (control === 'pseudo-icon') {
+    // 无DOM子节点，使用空伪元素mask保留currentColor；严格核对原生44px范围。
+    const style = document.createElement('style');
+    style.textContent = '.mobile-floating-chat-button::before{content:"";display:block;width:24px;height:24px;background:currentColor;mask:var(--chat-probe-icon) center/contain no-repeat;-webkit-mask:var(--chat-probe-icon) center/contain no-repeat;pointer-events:none}';
+    document.head.append(style);
+    const apply = () => document.querySelectorAll('.mobile-floating-chat-button ion-icon').forEach(icon => {
+      const svg = icon.shadowRoot?.querySelector('svg'); if (!svg) return;
+      icon.parentElement.style.setProperty('--chat-probe-icon', 'url("data:image/svg+xml,'+encodeURIComponent(svg.outerHTML)+'")');
+      icon.remove();
+    });
+    setInterval(apply,100);apply();
+  }
   if (control === 'background-icon') {
     // AX异常宽高386/98恰为子图标的maxX/maxY；对照无子节点的同图标绘制。
     const apply = () => document.querySelectorAll('.mobile-floating-chat-button ion-icon').forEach(icon => {
