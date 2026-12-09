@@ -2,6 +2,13 @@
 (() => {
   if (window.__linghuInputEventObserver) return;
   window.__linghuInputEventObserver = true;
+  const control = window.__linghuChatControl ?? 'none';
+  if (control === 'icon-hidden') {
+    // 唯一对照变量：已有文字标签的按钮不再把装饰图标作为单独的AX图像。
+    const apply = () => document.querySelectorAll('.mobile-floating-chat-button ion-icon:not([aria-hidden="true"])').forEach(node => node.setAttribute('aria-hidden', 'true'));
+    new MutationObserver(apply).observe(document.documentElement, {childList:true,subtree:true});
+    apply();
+  }
   let sequence = 0;
   const describe = node => node instanceof Element ? {
     tag: node.tagName, id: node.id, class: String(node.className).slice(0, 160),
@@ -17,10 +24,11 @@
     if (!button) return null;
     const measure = node => {
       const css = getComputedStyle(node);
-      return { ...describe(node), width: css.width, height: css.height, transform: css.transform, overflow: css.overflow, position: css.position };
+      return { ...describe(node), width: css.width, height: css.height, transform: css.transform, overflow: css.overflow, position: css.position, pointerEvents: css.pointerEvents, visibility: css.visibility, role: node.getAttribute('role'), ariaHidden: node.getAttribute('aria-hidden') };
     };
     const r = button.getBoundingClientRect();
-    return { button: measure(button), children: [...button.querySelectorAll('*')].map(measure), centerHit: describe(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) };
+    const icon=button.querySelector('ion-icon');
+    return { button: measure(button), children: [...button.querySelectorAll('*')].map(measure), shadow: [...(icon?.shadowRoot?.querySelectorAll('*')??[])].map(measure), centerHit: describe(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) };
   };
   const state = () => {
     const root = document.querySelector('.mobile-editor');
@@ -34,7 +42,7 @@
     };
   };
   const emit = (kind, details = {}) => window.webkit.messageHandlers.linghuInputEvent.postMessage(JSON.parse(JSON.stringify({
-    sequence: ++sequence, time: Date.now(), kind, ...details, ...state(),
+    sequence: ++sequence, time: Date.now(), kind, control, ...details, ...state(),
   })));
   const record = phase => event => {
     const touch = event.changedTouches?.[0];

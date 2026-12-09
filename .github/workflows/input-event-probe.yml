@@ -6,6 +6,11 @@ on:
         description: 已归档的同源码模拟器运行编号
         required: true
         default: '47446525130'
+      chat_control:
+        description: 同包图标无障碍隔离对照（仅诊断副本）
+        type: choice
+        options: [none, icon-hidden]
+        default: none
 permissions:
   contents: read
   actions: read
@@ -18,6 +23,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       GH_TOKEN: ${{ github.token }}
       PROGRAM_RUN: ${{ inputs.simulator_run }}
+      PROBE_CHAT_CONTROL: ${{ inputs.chat_control }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,6 +73,13 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add NSMicrophoneUsageDescription string 按住说话时使用麦克风。' "$app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add NSSpeechRecognitionUsageDescription string 使用系统语音识别。' "$app/Info.plist"
           cp tmp/input-event-probe.dylib ios-smoke/input-event-observer.js "$app/"
+          node --input-type=module - "$app/input-event-observer.js" <<'NODE'
+          import fs from 'node:fs';
+          const control=process.env.PROBE_CHAT_CONTROL||'none';
+          if(!['none','icon-hidden'].includes(control))throw Error('无效隔离对照');
+          const file=process.argv[2];
+          fs.writeFileSync(file,'window.__linghuChatControl='+JSON.stringify(control)+';\n'+fs.readFileSync(file,'utf8'));
+          NODE
           codesign --force --sign - "$app/input-event-probe.dylib"
           codesign --force --sign - "$app"
           xcrun simctl install "$device" "$app"
@@ -79,6 +92,7 @@ jobs:
           cat "$GITHUB_WORKSPACE/tmp/result/runtime-sink.log"
           exit 1
       - name: 原生触摸、焦点与遮罩事件观测
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           command -v xcodegen >/dev/null || brew install xcodegen
