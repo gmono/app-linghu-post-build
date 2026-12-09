@@ -3,6 +3,12 @@
   if (window.__linghuInputEventObserver) return;
   window.__linghuInputEventObserver = true;
   const control = window.__linghuChatControl ?? 'none';
+  if (control === 'no-controls') {
+    // 唯一变量：移除到隐藏对话框的AX关系；保留按钮、aria-expanded、图标与原生命中断言。
+    const apply = () => document.querySelectorAll('.mobile-floating-chat-button[aria-controls]').forEach(button=>button.removeAttribute('aria-controls'));
+    new MutationObserver(apply).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-controls']});
+    apply();
+  }
   if (control === 'css-icon') {
     // 唯一变量：同一图标作为CSS mask绘制，不创建SVG辅助功能子树。
     // 不改变按钮44px尺寸、transform、aria-controls、手势、原生命中或点击断言。

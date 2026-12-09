@@ -9,7 +9,7 @@ on:
       chat_control:
         description: 同包图标无障碍隔离对照（仅诊断副本）
         type: choice
-        options: [none, icon-hidden, transform-wrapper, css-icon]
+        options: [none, icon-hidden, transform-wrapper, css-icon, no-controls]
         default: none
 permissions:
   contents: read
@@ -76,7 +76,7 @@ jobs:
           node --input-type=module - "$app/input-event-observer.js" <<'NODE'
           import fs from 'node:fs';
           const control=process.env.PROBE_CHAT_CONTROL||'none';
-          if(!['none','icon-hidden','transform-wrapper','css-icon'].includes(control))throw Error('无效隔离对照');
+          if(!['none','icon-hidden','transform-wrapper','css-icon','no-controls'].includes(control))throw Error('无效隔离对照');
           const file=process.argv[2];
           fs.writeFileSync(file,'window.__linghuChatControl='+JSON.stringify(control)+';\n'+fs.readFileSync(file,'utf8'));
           NODE
