@@ -1,0 +1,115 @@
+name: iPhone 原生媒体预览专项
+on:
+  workflow_dispatch:
+    inputs:
+      simulator_run:
+        description: 已归档Tauri模拟器程序的运行编号
+        required: true
+        default: '48363224076'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  media:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      GH_TOKEN: ${{ github.token }}
+      PROGRAM_RUN: ${{ inputs.simulator_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 复用并核对归档Tauri程序
+        run: |
+          set -euo pipefail
+          [[ "$PROGRAM_RUN" =~ ^[0-9]+$ ]]
+          mkdir -p tmp/program tmp/app tmp/result tmp/media-fixtures
+          gh run download "$PROGRAM_RUN" --repo gmono/app-linghu-post-build --name iphone-simulator-program --dir tmp/program
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import crypto from 'node:crypto';
+          const m=JSON.parse(fs.readFileSync('tmp/program/manifest.json'));
+          if(m.instrumented!==true||m.file!=='simulator-app.zip'||!/^[a-f0-9]{40}$/.test(m.sourceCommit))throw Error('归档清单无效');
+          if(crypto.createHash('sha256').update(fs.readFileSync('tmp/program/simulator-app.zip')).digest('hex')!==m.sha256)throw Error('归档哈希不符');
+          fs.copyFileSync('tmp/program/manifest.json','tmp/result/program-manifest.json');
+          fs.appendFileSync(process.env.GITHUB_ENV,'PROBE_SOURCE='+m.sourceCommit+'\n');
+          NODE
+          ditto -x -k tmp/program/simulator-app.zip tmp/app
+      - name: 复用同源码虚拟提供商，仅供包内原诊断脚本
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.PROBE_SOURCE }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: tmp/source
+          sparse-checkout: |
+            tests/helpers/agent-stream-fixture.mjs
+            tests/helpers/png-pixel.mjs
+          sparse-checkout-cone-mode: false
+      - name: 编译独立媒体观察器并安装诊断副本
+        run: |
+          set -euo pipefail
+          xcrun --sdk iphonesimulator clang -arch x86_64 -mios-simulator-version-min=15.0 -fobjc-arc -fblocks -dynamiclib -framework UIKit -framework WebKit ios-smoke/input-event-probe.m -o tmp/input-event-probe.dylib
+          swift ios-smoke/media-fixture.swift "$PWD/tmp/media-fixtures"
+          device=$(xcrun simctl list devices available -j | ruby -rjson -e 'd=JSON.parse(STDIN.read)["devices"].values.flatten.find{|x|x["isAvailable"]&&x["name"]=="iPhone 16 Pro"};abort "缺少iPhone" unless d;puts d["udid"]')
+          echo "PROBE_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          app=$(find tmp/app -maxdepth 3 -name '*.app' -type d | head -1)
+          cp -R "$app" tmp/LinghuPost.app
+          app="$PWD/tmp/LinghuPost.app"
+          old=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          mv "$app/$old" "$app/LinghuPost"
+          /usr/libexec/PlistBuddy -c 'Set CFBundleExecutable LinghuPost' "$app/Info.plist"
+          # 只在诊断副本补原检查所需说明；冻结Apple工程与正式签名流程保持原样。
+          /usr/libexec/PlistBuddy -c 'Add NSMicrophoneUsageDescription string 按住说话时使用麦克风。' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add NSSpeechRecognitionUsageDescription string 使用系统语音识别。' "$app/Info.plist"
+          cp tmp/input-event-probe.dylib "$app/"
+          cp ios-smoke/media-preview-observer.js "$app/input-event-observer.js"
+          codesign --force --sign - "$app/input-event-probe.dylib"
+          codesign --force --sign - "$app"
+          xcrun simctl install "$device" "$app"
+      - name: 启动本机媒体夹具及虚拟服务
+        run: |
+          set -euo pipefail
+          node ios-smoke/media-preview-sink.mjs "$PWD/tmp/media-fixtures" "$PWD/tmp/result/media-events.jsonl" > tmp/result/media-sink.log 2>&1 &
+          (cd tmp/source && node "$GITHUB_WORKSPACE/ios-smoke/runtime-sink.mjs" "$GITHUB_WORKSPACE/tmp/result/runtime-events.jsonl") > tmp/result/runtime-sink.log 2>&1 &
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:9396/status > /dev/null && curl --fail --silent http://127.0.0.1:9394/status > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: 原生可信触摸验证持久化及音视频播放
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cp ios-smoke/Host.swift ios-smoke/project.yml tmp/result/
+          cp ios-smoke/MediaPreviewProbe.swift tmp/result/IphoneUITests.swift
+          xcodegen generate --spec tmp/result/project.yml --project tmp/result
+          xcodebuild test -project tmp/result/LinghuIphoneSmoke.xcodeproj -scheme LinghuIphoneSmoke -destination "platform=iOS Simulator,id=$PROBE_DEVICE" -derivedDataPath "$RUNNER_TEMP/linghu-media-ui" -resultBundlePath "$PWD/tmp/result/UI.xcresult" CODE_SIGN_IDENTITY=- | tee tmp/result/xctest.log
+      - name: 保存完整媒体证据与源码清单
+        if: always()
+        run: |
+          curl --fail --silent http://127.0.0.1:9396/status > tmp/result/media-status.json || true
+          cp tmp/media-fixtures/manifest.json tmp/result/fixture-manifest.json || true
+          container=$(xcrun simctl get_app_container "$PROBE_DEVICE" com.linghu.post data)
+          cp "$container"/Documents/input-events.jsonl tmp/result/media-native-events.jsonl || true
+          if [[ -d tmp/result/UI.xcresult ]]; then
+            xcrun xcresulttool export attachments --path tmp/result/UI.xcresult --output-path tmp/result/screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-media-preview
+          path: |
+            tmp/result/*.json
+            tmp/result/*.jsonl
+            tmp/result/*.log
+            tmp/result/screenshots/
+          if-no-files-found: error
+          retention-days: 7

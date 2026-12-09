@@ -1,0 +1,130 @@
+// 仅隔离原生Tauri诊断副本：走产品导入、IDB和详情组件；附加按钮只为可信触摸下调用play/pause。
+// 不改媒体源、静音、playsinline、CSP或宿主播放策略，不将此诊断按钮称作产品原生controls验收。
+(() => {
+  if (window.__linghuMediaPreviewObserver) return;
+  window.__linghuMediaPreviewObserver = true;
+  const endpoint = 'http://127.0.0.1:9396';
+  const state = { type: 'media-preview-state', runId: crypto.randomUUID(), startedAt: Date.now(), sequence: 0, phase: '等待资源库', imported: false, resources: [], cases: {}, errors: [], csp: [] };
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let pending = false, queued = null;
+  const report = () => {
+    state.sequence++; state.time = Date.now(); state.path = location.pathname;
+    const event = JSON.parse(JSON.stringify(state));
+    window.webkit?.messageHandlers?.linghuInputEvent?.postMessage(event);
+    // 同时只传一个快照；网络故障固定5秒重试，同runId序号不会回滚服务端状态。
+    queued = event;
+    if (pending) return;
+    pending = true;
+    void (async () => {
+      while (queued) {
+        const snapshot = queued; queued = null;
+        for (;;) {
+          try {
+            const response = await fetch(endpoint + '/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot), signal: AbortSignal.timeout(4000) });
+            if (!response.ok) throw Error('报告HTTP ' + response.status);
+            break;
+          } catch { await pause(5000); }
+        }
+      }
+      pending = false;
+    })();
+  };
+  const fail = error => { state.phase = '失败'; state.errors.push(String(error?.stack || error)); report(); };
+  const wait = async (read, description, timeout = 30000) => {
+    const until = Date.now() + timeout;
+    while (Date.now() < until) { const value = read(); if (value) return value; await pause(100); }
+    throw Error('等待超时：' + description);
+  };
+  document.addEventListener('securitypolicyviolation', event => { state.csp.push({ directive: event.effectiveDirective, uri: event.blockedURI }); report(); });
+  const observed = new WeakSet();
+  function inspect() {
+    const media = document.querySelector('.resource-detail audio, .resource-detail video');
+    if (!media || observed.has(media)) return;
+    const detail = media.closest('.resource-detail'), uri = detail.querySelector('.resource-uri')?.textContent;
+    const resource = state.resources.find(value => value.uri === uri);
+    if (!resource) return;
+    observed.add(media);
+    const entry = state.cases[resource.kind] = { uri, name: resource.name, metadata: false, action: 'initial', pausedStable: false, resumed: false, red: false, blue: false, completed: false, events: [] };
+    const control = document.createElement('button');
+    control.type = 'button'; control.textContent = '诊断播放'; control.setAttribute('aria-label', '诊断播放');
+    // 诊断按钮独立于产品控件，不改产品媒体区域的大小或位置；无子节点、无透明拦截。
+    Object.assign(control.style, { position: 'fixed', left: '24px', bottom: 'max(24px, env(safe-area-inset-bottom))', width: '144px', height: '44px', zIndex: '20', border: '1px solid #fff', borderRadius: '22px', background: '#8f1d2c', color: '#fff', font: '16px system-ui', touchAction: 'manipulation' });
+    detail.append(control);
+    const canvas = document.createElement('canvas'); canvas.width = 1; canvas.height = 1;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    let pauseToken = 0;
+    control.onclick = event => {
+      entry.trusted = event.isTrusted;
+      if (!media.paused) {
+        media.pause(); entry.action = 'pause'; const time = media.currentTime, token = ++pauseToken;
+        control.textContent = '诊断继续'; control.setAttribute('aria-label', '诊断继续');
+        setTimeout(() => { if (pauseToken === token) { entry.pausedStable = media.paused && Math.abs(media.currentTime - time) < 0.025; report(); } }, 450);
+      } else {
+        pauseToken++;
+        entry.action = entry.action === 'initial' ? 'play' : 'resume';
+        entry.resumed = entry.action === 'resume';
+        // 在可信原生tap回调中同步调用，不在await或timer之后伪造用户激活。
+        const playing = media.play();
+        control.textContent = '诊断暂停'; control.setAttribute('aria-label', '诊断暂停');
+        playing.catch(fail);
+      }
+      report();
+    };
+    const snapshot = () => {
+      if (!media.isConnected) { clearInterval(timer); return; }
+      Object.assign(entry, { currentTime: media.currentTime, duration: Number.isFinite(media.duration) ? media.duration : null, readyState: media.readyState, paused: media.paused, error: media.error?.code ?? null, source: media.currentSrc, preload: media.preload, controls: media.controls });
+      entry.metadata = media.readyState >= 1 && Math.abs(media.duration - 4) < 0.15 && media.currentSrc.startsWith('blob:');
+      if (resource.kind === 'video') {
+        Object.assign(entry, { width: media.videoWidth, height: media.videoHeight });
+        entry.metadata &&= media.videoWidth === 320 && media.videoHeight === 240;
+        if (media.readyState >= 2) {
+          try {
+            context.drawImage(media, 0, 0, 1, 1);
+            const pixel = [...context.getImageData(0, 0, 1, 1).data];
+            entry.pixel = pixel;
+            if (media.currentTime < 1.5 && pixel[0] > 180 && pixel[1] < 60 && pixel[2] < 60) entry.red = true;
+            if (media.currentTime > 2.2 && pixel[2] > 180 && pixel[0] < 60 && pixel[1] < 60) entry.blue = true;
+          } catch (error) { fail(error); clearInterval(timer); }
+        }
+      }
+      entry.completed = entry.metadata && entry.pausedStable && entry.resumed && entry.trusted === true && entry.currentTime > 2.3 && entry.error === null && (resource.kind === 'audio' || entry.red && entry.blue);
+      report();
+    };
+    for (const type of ['loadedmetadata', 'playing', 'pause', 'ended', 'error']) media.addEventListener(type, () => {
+      entry.events.push({ type, time: media.currentTime, code: media.error?.code ?? null });
+      if (type === 'error') fail('真实媒体元素解码错误：' + media.error?.code);
+      snapshot();
+    });
+    const timer = setInterval(snapshot, 200);
+    snapshot();
+  }
+  new MutationObserver(inspect).observe(document.documentElement, { subtree: true, childList: true });
+  void (async () => {
+    const input = await wait(() => document.querySelector('input[aria-label="导入资源文件"]'), '产品资源导入入口', 90000);
+    const fixtures = await (await fetch(endpoint + '/fixtures')).json();
+    const existing = name => [...document.querySelectorAll('.resource-row-main')].find(node => node.getAttribute('aria-label') === '查看资源 ' + name);
+    await wait(() => !document.querySelector('.resource-actions [role="status"]')?.textContent.includes('读取中'), '资源库读取');
+    const transfer = new DataTransfer();
+    for (const fixture of fixtures) {
+      if (existing(fixture.name)) continue;
+      const response = await fetch(endpoint + '/fixture/' + fixture.file);
+      if (!response.ok) throw Error('媒体夹具HTTP ' + response.status);
+      const blob = await response.blob();
+      if (blob.size !== fixture.size) throw Error('夹具字节数不符');
+      transfer.items.add(new File([blob], fixture.name, { type: fixture.type }));
+    }
+    if (transfer.files.length) {
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      state.imported = true;
+    }
+    for (const fixture of fixtures) {
+      const row = await wait(() => existing(fixture.name), '已持久化资源 ' + fixture.name);
+      const uri = row.querySelector('small')?.textContent;
+      if (!/^store:\/\/[a-f\d-]{36}$/.test(uri)) throw Error('产品未返回正式资源GUID');
+      state.resources.push({ ...fixture, uri });
+    }
+    state.phase = '资源就绪'; report(); inspect();
+  })().catch(fail);
+  report();
+})();
