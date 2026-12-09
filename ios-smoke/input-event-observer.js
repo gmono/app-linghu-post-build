@@ -9,6 +9,21 @@
     new MutationObserver(apply).observe(document.documentElement, {childList:true,subtree:true});
     apply();
   }
+  if (control === 'transform-wrapper') {
+    // 只移动变换的归属节点，不更改坐标、绘制尺寸、事件处理或点击位置。
+    const apply = () => {
+      const button=document.querySelector('.mobile-floating-chat-button');
+      if(!button||button.dataset.transformControl)return;
+      const wrapper=document.createElement('div');
+      wrapper.className='chat-transform-control';
+      Object.assign(wrapper.style,{position:'absolute',left:'0px',top:'0px',width:'44px',height:'44px',zIndex:'18',willChange:'transform'});
+      button.before(wrapper);wrapper.append(button);button.dataset.transformControl='true';
+      const transfer=()=>{const value=button.style.transform;if(value&&value!=='none'){wrapper.style.transform=value;button.style.transform='none';}};
+      new MutationObserver(transfer).observe(button,{attributes:true,attributeFilter:['style']});
+      transfer();
+    };
+    new MutationObserver(apply).observe(document.documentElement,{childList:true,subtree:true});apply();
+  }
   let sequence = 0;
   const describe = node => node instanceof Element ? {
     tag: node.tagName, id: node.id, class: String(node.className).slice(0, 160),
