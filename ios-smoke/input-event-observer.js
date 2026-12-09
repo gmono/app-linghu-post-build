@@ -12,6 +12,16 @@
     while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
     return describe(node);
   };
+  const chatGeometry = () => {
+    const button = document.querySelector('.mobile-floating-chat-button');
+    if (!button) return null;
+    const measure = node => {
+      const css = getComputedStyle(node);
+      return { ...describe(node), width: css.width, height: css.height, transform: css.transform, overflow: css.overflow, position: css.position };
+    };
+    const r = button.getBoundingClientRect();
+    return { button: measure(button), children: [...button.querySelectorAll('*')].map(measure), centerHit: describe(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) };
+  };
   const state = () => {
     const root = document.querySelector('.mobile-editor');
     return {
@@ -19,6 +29,7 @@
       innerHeight, viewport: { height: visualViewport.height, top: visualViewport.offsetTop, scale: visualViewport.scale },
       documentScroll: document.scrollingElement.scrollTop,
       conversation: describe(document.querySelector('.mobile-conversation')),
+      chatGeometry: chatGeometry(),
       input: describe(document.querySelector('ion-textarea textarea') ?? document.querySelector('ion-textarea')?.shadowRoot?.querySelector('textarea')),
     };
   };
@@ -47,5 +58,7 @@
       emit('layout-attribute', { attribute: record.attributeName, oldValue: record.oldValue, node: describe(record.target) });
     }
   }).observe(document.documentElement, { attributes: true, subtree: true, attributeOldValue: true, attributeFilter: ['data-panel', 'data-mode', 'data-keyboard'] });
+  let previousGeometry = '';
+  setInterval(() => { const value=JSON.stringify(chatGeometry());if(value!==previousGeometry){previousGeometry=value;emit('chat-geometry');} },500);
   emit('observer-ready');
 })();
