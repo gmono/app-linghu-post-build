@@ -11,7 +11,8 @@ observeRuntimeTiming(value => process.stdout.write(JSON.stringify(value) + '\n')
 const status = { launch: null, agent: null, page: null, keyboard: false, keyboardPaths: [], keyboardCases: [], layoutErrors: [] };
 const keyboard = new KeyboardStatus(status);
 // 从私有checkout复用虚拟Responses/Files；公开工具不复制应用源码，不接外部模型。
-const { startAgentStreamFixture, functionCall, fixtureKey, fixtureModel } = await import(pathToFileURL(path.resolve('tests/helpers/agent-stream-fixture.mjs')));
+const fixtureRoot = process.env.LINGHU_DIAGNOSTIC_FIXTURE_ROOT || process.cwd();
+const { startAgentStreamFixture, functionCall, fixtureKey, fixtureModel } = await import(pathToFileURL(path.resolve(fixtureRoot, 'tests/helpers/agent-stream-fixture.mjs')));
 const fixture = startAgentStreamFixture();
 const endpoint = await fixture.start();
 let scene;
@@ -30,6 +31,11 @@ http.createServer((request, response) => {
     status.coverage.requests = fixture.requests;
     status.coverage.uploads = fixture.uploads;
     status.coverage.releases = fixture.releases;
+    // 保留实际汇总，失败时可区分场景遗漏、请求计数和夹具错误；不修改判断结果。
+    if (status.coverage.records.length === 72) {
+      const { apiKey, ...coverage } = status.coverage;
+      fs.writeFileSync(path.join(path.dirname(destination), 'coverage-summary.json'), JSON.stringify(coverage, null, 2) + '\n');
+    }
     response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(status)); return;
   }
   let body = '';

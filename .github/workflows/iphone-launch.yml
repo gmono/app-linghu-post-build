@@ -13,6 +13,11 @@ on:
         type: string
         required: false
         default: ''
+      fixture_ref:
+        description: 独立虚拟提供商夹具完整SHA；留空使用产品源码中的夹具
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -31,6 +36,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       SOURCE_REF: ${{ inputs.source_ref }}
       SIMULATOR_RUN: ${{ inputs.simulator_run }}
+      FIXTURE_REF: ${{ inputs.fixture_ref }}
     defaults:
       run:
         working-directory: source
@@ -38,7 +44,7 @@ jobs:
     steps:
       - name: 校验源码引用
         working-directory: ${{ github.workspace }}
-        run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] && [[ -z "$SIMULATOR_RUN" || "$SIMULATOR_RUN" =~ ^[0-9]+$ ]]'
+        run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] && [[ -z "$SIMULATOR_RUN" || "$SIMULATOR_RUN" =~ ^[0-9]+$ ]] && [[ -z "$FIXTURE_REF" || "$FIXTURE_REF" =~ ^[0-9a-f]{40}$ ]]'
       - name: 取得独立原生检查工具
         uses: actions/checkout@v4
         with:
@@ -53,6 +59,20 @@ jobs:
           persist-credentials: false
           show-progress: false
           path: source
+      - name: 取得显式版本的独立虚拟提供商夹具
+        if: inputs.fixture_ref != ''
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ inputs.fixture_ref }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: diagnostic-fixture
+          sparse-checkout: |
+            tests/helpers/agent-stream-fixture.mjs
+            tests/helpers/png-pixel.mjs
+          sparse-checkout-cone-mode: false
       - uses: pnpm/action-setup@v4
         with:
           version: 10.12.1
@@ -144,6 +164,12 @@ jobs:
           retention-days: 7
       - name: 启动仅监听本机的原生运行日志接收器
         run: |
+          if [[ -n "$FIXTURE_REF" ]]; then
+            export LINGHU_DIAGNOSTIC_FIXTURE_ROOT="$GITHUB_WORKSPACE/diagnostic-fixture"
+            git -C "$LINGHU_DIAGNOSTIC_FIXTURE_ROOT" rev-parse HEAD > tmp/iphone-launch/fixture-commit.txt
+          else
+            git rev-parse HEAD > tmp/iphone-launch/fixture-commit.txt
+          fi
           node ../build-tools/ios-smoke/runtime-sink.mjs "$PWD/tmp/iphone-launch/runtime-events.jsonl" > tmp/iphone-launch/runtime-sink.log 2>&1 &
           for attempt in {1..30}; do curl --fail --silent http://127.0.0.1:9394/ && exit 0; sleep 1; done
           exit 1
@@ -226,6 +252,7 @@ jobs:
         if: always()
         run: |
           report="$PWD/tmp/iphone-launch"
+          curl --fail --silent --max-time 10 http://127.0.0.1:9394/status > "$report/runtime-status.json" || true
           if [[ -d "$report/UI.xcresult" ]]; then
             xcrun xcresulttool export attachments --path "$report/UI.xcresult" --output-path "$report/screenshots"
           fi
