@@ -59,6 +59,12 @@ jobs:
       - name: 校验完整源码引用
         working-directory: ${{ github.workspace }}
         run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - name: 取得独立Manager验证脚本
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          show-progress: false
+          path: build-tools
       - name: 只读取得指定私有源码
         uses: actions/checkout@v4
         with:
@@ -83,6 +89,8 @@ jobs:
         run: cargo test --locked --manifest-path tools/workspace-manager/Cargo.toml
       - name: 编译独立可执行程序
         run: cargo build --locked --release --manifest-path tools/workspace-manager/Cargo.toml
+      - name: 验证真实程序的认证、资源分块和重启持久化
+        run: node ../build-tools/manager-smoke/check-manager.mjs "$CARGO_TARGET_DIR/release/$EXECUTABLE" "$RUNNER_TEMP/manager-smoke" tmp/manager-delivery/protocol-check.json
       - name: 核对程序和生成归档清单
         run: |
           node --input-type=module <<'JS'
@@ -103,7 +111,7 @@ jobs:
           if(platform.startsWith('windows-')&&!head.startsWith('4d5a'))throw Error('缺少PE头');
           if(platform.startsWith('linux-')&&head!=='7f454c46')throw Error('缺少ELF头');
           if(platform.startsWith('macos-')&&!['cffaedfe','feedfacf'].includes(head))throw Error('缺少Mach-O头');
-          fs.writeFileSync('tmp/manager-delivery/manifest.json',JSON.stringify({sourceCommit:sha,platform,file:executable,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),unitTestsPassed:true,physicalRemotePhoneVerified:false,createdAt:new Date().toISOString()},null,2)+'\n');
+          fs.writeFileSync('tmp/manager-delivery/manifest.json',JSON.stringify({sourceCommit:sha,platform,file:executable,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),cargoTestCommandPassed:true,protocolSmokePassed:true,physicalRemotePhoneVerified:false,createdAt:new Date().toISOString()},null,2)+'\n');
           JS
       - name: 归档当前平台Manager及清单
         uses: actions/upload-artifact@v4

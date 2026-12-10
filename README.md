@@ -32,3 +32,5 @@ Actions Secret `SOURCE_DEPLOY_KEY` 是仅允许读取主仓库的专用部署密
 系统键盘检查须连续稳定1200ms，随后输入、页面、导航或预览不稳定时撤销该模式的通过记录；不能将首次瞬间正常永久记作通过。同时记录html/body/root的实际框体、CSS高度、文档滚动与visualViewport偏移，根clientHeight不代表CSS使用高度。状态轮询可容忍单次网络超时，产品几何判定保持严格。
 
 独立Manager三平台验证使用`workspace-manager.yml`，需传私有源码完整SHA；分别在Linux、Windows、macOS编译、运行Rust测试并上传独立程序、工具链与SHA-256清单。此流程不修改既有iOS流程、不接收签名材料；编译成功不等同物理手机或Podman虚拟机运行验收。
+
+Manager流程还通过真实程序运行认证、64KiB二进制资源往返、改名/删除、路径拒绝和进程重启持久化；报告独立归档。它不执行Podman，不代表容器运行验证。
