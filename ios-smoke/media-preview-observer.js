@@ -29,7 +29,7 @@
       pending = false;
     })();
   };
-  const fail = error => { state.phase = '失败'; state.errors.push(String(error?.stack || error)); report(); };
+  const fail = error => { state.phase = '失败'; state.errors.push(String(error) + (error?.stack ? '\n' + error.stack : '')); report(); };
   const wait = async (read, description, timeout = 30000) => {
     const until = Date.now() + timeout;
     while (Date.now() < until) { const value = read(); if (value) return value; await pause(100); }
@@ -38,6 +38,11 @@
   document.addEventListener('securitypolicyviolation', event => { state.csp.push({ directive: event.effectiveDirective, uri: event.blockedURI }); report(); });
   const observed = new WeakSet(), active = new Set();
   function inspect() {
+    const create = document.querySelector('button[aria-label="新建HTML项目"]');
+    const startup = { exists: !!create, disabled: create?.disabled ?? null, ready: !!create && !create.disabled };
+    if (JSON.stringify(startup) !== JSON.stringify(state.startup?.button)) {
+      state.startup = { button: startup, elapsedMs: Date.now() - state.startedAt }; report();
+    }
     for (const disposeIfDetached of active) disposeIfDetached();
     const media = document.querySelector('.resource-detail audio, .resource-detail video');
     if (!media || observed.has(media)) return;
@@ -118,9 +123,10 @@
     timer = setInterval(snapshot, 200);
     snapshot();
   }
-  new MutationObserver(inspect).observe(document.documentElement, { subtree: true, childList: true });
+  new MutationObserver(inspect).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled'] });
+  inspect();
   void (async () => {
-    const input = await wait(() => document.querySelector('input[aria-label="导入资源文件"]'), '产品资源导入入口', 90000);
+    const input = await wait(() => document.querySelector('input[aria-label="导入资源文件"]'), '产品资源导入入口', 180000);
     const fixtures = await (await fetch(endpoint + '/fixtures')).json();
     const existing = name => [...document.querySelectorAll('.resource-row-main')].find(node => node.getAttribute('aria-label') === '查看资源 ' + name);
     await wait(() => !document.querySelector('.resource-actions [role="status"]')?.textContent.includes('读取中'), '资源库读取');

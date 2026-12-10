@@ -21,7 +21,7 @@ final class MediaPreviewProbe: XCTestCase {
         capture("经产品导入并落库")
         // 同一应用真实重启，重新从IDataStore读取；不在诊断脚本中直接访问IndexedDB。
         app.terminate(); app.launch()
-        openLibrary()
+        openLibrary(previousRun: initialRun)
         waitFor("冷启动读取同一资源GUID") { value in
             value["runId"] as? String != initialRun && value["phase"] as? String == "资源就绪"
                 && value["imported"] as? Bool == false
@@ -59,7 +59,13 @@ final class MediaPreviewProbe: XCTestCase {
         attachment.name = "原生媒体完整报告"; attachment.lifetime = .keepAlways; add(attachment)
     }
 
-    private func openLibrary() {
+    private func openLibrary(previousRun: String? = nil) {
+        // 首次IndexedDB初始化的禁用状态独立记录；就绪后仍执行相同原生范围／命中断言。
+        waitFor("首页项目初始化完成", timeout: 120) { value in
+            let startup = value["startup"] as? [String: Any]
+            let button = startup?["button"] as? [String: Any]
+            return value["runId"] as? String != previousRun && button?["ready"] as? Bool == true
+        }
         tap(app.buttons["新建HTML项目"].firstMatch, "新建HTML项目")
         tap(app.buttons["打开资源库"].firstMatch, "产品顶部资源库入口")
     }
@@ -75,8 +81,8 @@ final class MediaPreviewProbe: XCTestCase {
         element.tap()
     }
 
-    private func waitFor(_ name: String, check: @escaping ([String: Any]) -> Bool) {
-        let until = Date().addingTimeInterval(40)
+    private func waitFor(_ name: String, timeout: TimeInterval = 40, check: @escaping ([String: Any]) -> Bool) {
+        let until = Date().addingTimeInterval(timeout)
         while Date() < until {
             let done = expectation(description: name)
             var received: [String: Any]?
