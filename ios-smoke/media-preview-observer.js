@@ -50,7 +50,7 @@
     const resource = state.resources.find(value => value.uri === uri);
     if (!resource) return;
     observed.add(media);
-    const entry = state.cases[resource.kind] = { uri, name: resource.name, metadata: false, action: 'initial', pausedStable: false, resumed: false, red: false, blue: false, completed: false, events: [] };
+    const entry = state.cases[resource.kind] = { uri, name: resource.name, metadata: false, action: 'initial', pausedStable: false, resumed: false, red: false, blue: false, completed: false, fullscreen: false, events: [] };
     const control = document.createElement('button');
     control.type = 'button'; control.textContent = '诊断播放'; control.setAttribute('aria-label', '诊断播放');
     // 诊断按钮独立于产品控件，不改产品媒体区域的大小或位置；无子节点、无透明拦截。
@@ -92,7 +92,7 @@
     };
     const snapshot = () => {
       if (disposeIfDetached()) return;
-      Object.assign(entry, { connected: true, currentTime: media.currentTime, duration: Number.isFinite(media.duration) ? media.duration : null, readyState: media.readyState, paused: media.paused, error: media.error?.code ?? null, source: media.currentSrc, preload: media.preload, controls: media.controls });
+      Object.assign(entry, { connected: true, currentTime: media.currentTime, duration: Number.isFinite(media.duration) ? media.duration : null, readyState: media.readyState, paused: media.paused, error: media.error?.code ?? null, source: media.currentSrc, preload: media.preload, controls: media.controls, playsInline: media.playsInline ?? false });
       entry.metadata = media.readyState >= 1 && Math.abs(media.duration - resource.duration) < 0.15 && media.currentSrc.startsWith('blob:');
       if (resource.kind === 'video') {
         Object.assign(entry, { width: media.videoWidth, height: media.videoHeight });
@@ -111,10 +111,12 @@
       entry.completed = entry.metadata && entry.pausedStable && entry.resumed && entry.trusted === true && entry.currentTime > 2.3 && entry.error === null && (resource.kind === 'audio' || entry.red && entry.blue);
       report();
     };
-    for (const type of ['loadedmetadata', 'playing', 'pause', 'ended', 'error']) {
+    for (const type of ['loadedmetadata', 'playing', 'pause', 'ended', 'error', 'webkitbeginfullscreen', 'webkitendfullscreen']) {
       const listener = () => {
         if (disposeIfDetached()) return;
         entry.events.push({ type, time: media.currentTime, connected: true, code: media.error?.code ?? null });
+        if (type === 'webkitbeginfullscreen') entry.fullscreen = true;
+        if (type === 'webkitendfullscreen') entry.fullscreen = false;
         if (type === 'error') fail('真实媒体元素解码错误：' + media.error?.code);
         snapshot();
       };

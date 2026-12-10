@@ -32,7 +32,7 @@ final class MediaPreviewProbe: XCTestCase {
             waitFor(kind + "真实Blob元数据") { value in
                 let entry = (value["cases"] as? [String: [String: Any]])?[kind]
                 return entry?["metadata"] as? Bool == true && entry?["controls"] as? Bool == true
-                    && (kind != "video" || entry?["preload"] as? String == "auto")
+                    && (kind != "video" || entry?["preload"] as? String == "auto" && entry?["playsInline"] as? Bool == true)
             }
             tap(app.buttons["诊断播放"].firstMatch, "可信原生点击播放")
             waitFor(kind + "实际播放进度") { value in
