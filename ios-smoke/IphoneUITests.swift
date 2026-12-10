@@ -144,6 +144,11 @@ final class IphoneUITests: XCTestCase {
         ui("接收完整参数") { (self.tool($0, "read_project")["argumentLength"] as? Int ?? 0) > 70 }
         let close = lastButton(app, "read_project · 接收参数 · 收起详情")
         reveal(close, app); close.tap(); release("parameters-full")
+        XCTAssertTrue(app.staticTexts["资源不存在或已删除，不能授权"].firstMatch.waitForExistence(timeout: 10), "未知资源必须在授权弹窗中明确提示")
+        let allow = app.buttons["允许读取"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "资源授权弹窗缺少允许按钮")
+        XCTAssertFalse(allow.isEnabled, "不存在的资源不能授权读取")
+        tapWhenReady(app.buttons["拒绝资源访问"].firstMatch, "拒绝未授权资源访问")
         stage("text-half")
         ui("真实工具结果与正文流") { self.hasTool($0, "read_project", "completed") && self.hasTool($0, "get_snapshot", "completed") && self.hasTool($0, "read_resource", "failed") && $0["text"] as? String == "第一段回复。" }
         let failed = lastButton(app, "read_resource · 失败 · 展开详情")
