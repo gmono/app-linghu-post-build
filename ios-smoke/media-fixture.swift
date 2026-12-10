@@ -23,7 +23,7 @@ let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sour
 writer.add(input)
 guard writer.startWriting() else { fatalError("测试视频无法开始编码：\(String(describing: writer.error))") }
 writer.startSession(atSourceTime: .zero)
-for index in 0..<120 {
+for index in 0..<900 {
     let until = Date().addingTimeInterval(20)
     while !input.isReadyForMoreMediaData && Date() < until { Thread.sleep(forTimeInterval: 0.005) }
     guard input.isReadyForMoreMediaData, writer.status == .writing else { fatalError("测试视频编码背压超时：\(String(describing: writer.error))") }
@@ -33,14 +33,14 @@ for index in 0..<120 {
     let context = CGContext(data: CVPixelBufferGetBaseAddress(frame), width: 320, height: 240,
         bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(frame), space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)!
-    context.setFillColor(index < 60 ? CGColor(red: 1, green: 0, blue: 0, alpha: 1) : CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+    context.setFillColor(index < 300 ? CGColor(red: 1, green: 0, blue: 0, alpha: 1) : CGColor(red: 0, green: 0, blue: 1, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
     CVPixelBufferUnlockBaseAddress(frame, [])
     guard adaptor.append(frame, withPresentationTime: CMTime(value: Int64(index), timescale: 30)) else { fatalError("测试帧编码失败：\(String(describing: writer.error))") }
 }
 input.markAsFinished()
-writer.endSession(atSourceTime: CMTime(value: 4, timescale: 1))
+writer.endSession(atSourceTime: CMTime(value: 30, timescale: 1))
 let completed = DispatchSemaphore(value: 0)
 writer.finishWriting { completed.signal() }
 guard completed.wait(timeout: .now() + 30) == .success, writer.status == .completed else { fatalError("测试视频封装失败：\(String(describing: writer.error))") }
-print("测试MP4编码完成：320×240、4秒、120帧")
+print("测试MP4编码完成：320×240、30秒、900帧")

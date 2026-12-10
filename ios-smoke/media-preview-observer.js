@@ -36,8 +36,9 @@
     throw Error('等待超时：' + description);
   };
   document.addEventListener('securitypolicyviolation', event => { state.csp.push({ directive: event.effectiveDirective, uri: event.blockedURI }); report(); });
-  const observed = new WeakSet();
+  const observed = new WeakSet(), active = new Set();
   function inspect() {
+    for (const disposeIfDetached of active) disposeIfDetached();
     const media = document.querySelector('.resource-detail audio, .resource-detail video');
     if (!media || observed.has(media)) return;
     const detail = media.closest('.resource-detail'), uri = detail.querySelector('.resource-uri')?.textContent;
@@ -52,13 +53,27 @@
     detail.append(control);
     const canvas = document.createElement('canvas'); canvas.width = 1; canvas.height = 1;
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    let pauseToken = 0;
+    let pauseToken = 0, pauseTimer, timer, disposed = false;
+    const listeners = [];
+    const disposeIfDetached = () => {
+      if (media.isConnected) return false;
+      if (!disposed) {
+        disposed = true; pauseToken++;
+        clearInterval(timer); clearTimeout(pauseTimer);
+        for (const [type, listener] of listeners) media.removeEventListener(type, listener);
+        control.onclick = null; control.remove(); active.delete(disposeIfDetached);
+        entry.connected = false; report();
+      }
+      return true;
+    };
+    active.add(disposeIfDetached);
     control.onclick = event => {
+      if (disposeIfDetached()) return;
       entry.trusted = event.isTrusted;
       if (!media.paused) {
         media.pause(); entry.action = 'pause'; const time = media.currentTime, token = ++pauseToken;
         control.textContent = '诊断继续'; control.setAttribute('aria-label', '诊断继续');
-        setTimeout(() => { if (pauseToken === token) { entry.pausedStable = media.paused && Math.abs(media.currentTime - time) < 0.025; report(); } }, 450);
+        pauseTimer = setTimeout(() => { if (!disposeIfDetached() && pauseToken === token) { entry.pausedStable = media.paused && Math.abs(media.currentTime - time) < 0.025; report(); } }, 450);
       } else {
         pauseToken++;
         entry.action = entry.action === 'initial' ? 'play' : 'resume';
@@ -66,14 +81,14 @@
         // 在可信原生tap回调中同步调用，不在await或timer之后伪造用户激活。
         const playing = media.play();
         control.textContent = '诊断暂停'; control.setAttribute('aria-label', '诊断暂停');
-        playing.catch(fail);
+        playing.catch(error => { if (!disposeIfDetached()) fail(error); });
       }
       report();
     };
     const snapshot = () => {
-      if (!media.isConnected) { clearInterval(timer); return; }
-      Object.assign(entry, { currentTime: media.currentTime, duration: Number.isFinite(media.duration) ? media.duration : null, readyState: media.readyState, paused: media.paused, error: media.error?.code ?? null, source: media.currentSrc, preload: media.preload, controls: media.controls });
-      entry.metadata = media.readyState >= 1 && Math.abs(media.duration - 4) < 0.15 && media.currentSrc.startsWith('blob:');
+      if (disposeIfDetached()) return;
+      Object.assign(entry, { connected: true, currentTime: media.currentTime, duration: Number.isFinite(media.duration) ? media.duration : null, readyState: media.readyState, paused: media.paused, error: media.error?.code ?? null, source: media.currentSrc, preload: media.preload, controls: media.controls });
+      entry.metadata = media.readyState >= 1 && Math.abs(media.duration - resource.duration) < 0.15 && media.currentSrc.startsWith('blob:');
       if (resource.kind === 'video') {
         Object.assign(entry, { width: media.videoWidth, height: media.videoHeight });
         entry.metadata &&= media.videoWidth === 320 && media.videoHeight === 240;
@@ -82,20 +97,25 @@
             context.drawImage(media, 0, 0, 1, 1);
             const pixel = [...context.getImageData(0, 0, 1, 1).data];
             entry.pixel = pixel;
-            if (media.currentTime < 1.5 && pixel[0] > 180 && pixel[1] < 60 && pixel[2] < 60) entry.red = true;
-            if (media.currentTime > 2.2 && pixel[2] > 180 && pixel[0] < 60 && pixel[1] < 60) entry.blue = true;
+            // AVFoundation H264实测蓝色为[31,60,248]；验证主色差，仍拒绝灰色或其他颜色。
+            if (media.currentTime < resource.colorChangeAt - 0.25 && pixel[0] > 180 && pixel[0] - Math.max(pixel[1], pixel[2]) > 140) entry.red = true;
+            if (media.currentTime > resource.colorChangeAt + 0.2 && pixel[2] > 180 && pixel[2] - Math.max(pixel[0], pixel[1]) > 140) entry.blue = true;
           } catch (error) { fail(error); clearInterval(timer); }
         }
       }
       entry.completed = entry.metadata && entry.pausedStable && entry.resumed && entry.trusted === true && entry.currentTime > 2.3 && entry.error === null && (resource.kind === 'audio' || entry.red && entry.blue);
       report();
     };
-    for (const type of ['loadedmetadata', 'playing', 'pause', 'ended', 'error']) media.addEventListener(type, () => {
-      entry.events.push({ type, time: media.currentTime, code: media.error?.code ?? null });
-      if (type === 'error') fail('真实媒体元素解码错误：' + media.error?.code);
-      snapshot();
-    });
-    const timer = setInterval(snapshot, 200);
+    for (const type of ['loadedmetadata', 'playing', 'pause', 'ended', 'error']) {
+      const listener = () => {
+        if (disposeIfDetached()) return;
+        entry.events.push({ type, time: media.currentTime, connected: true, code: media.error?.code ?? null });
+        if (type === 'error') fail('真实媒体元素解码错误：' + media.error?.code);
+        snapshot();
+      };
+      listeners.push([type, listener]); media.addEventListener(type, listener);
+    }
+    timer = setInterval(snapshot, 200);
     snapshot();
   }
   new MutationObserver(inspect).observe(document.documentElement, { subtree: true, childList: true });

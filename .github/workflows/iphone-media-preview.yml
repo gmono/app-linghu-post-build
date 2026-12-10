@@ -22,6 +22,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: 检查诊断观察器的卸载与真实错误边界
+        run: node --test ios-smoke/*.test.mjs
       - name: 复用并核对归档Tauri程序
         run: |
           set -euo pipefail

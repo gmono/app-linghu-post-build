@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import vm from 'node:vm';
+import fs from 'node:fs';
+
+// 仅验证诊断观察器生命周期；这些桩不构成任何平台真实播放验收。
+function harness(kind = 'audio') {
+  const reports = [], timers = new Map();
+  let nextTimer = 0, mutation, visible = false, pixel = [255, 0, 0, 255], rejectPlay;
+  const uri = 'store://11111111-1111-4111-8111-111111111111';
+  const fixture = { uri, name: 'fixture', kind, duration: 4, colorChangeAt: 2 };
+  const button = { style: {}, setAttribute() {}, remove() { this.removed = true; } };
+  const detail = { querySelector: () => ({ textContent: uri }), append() {} };
+  const media = Object.assign(new EventTarget(), {
+    isConnected: true, currentTime: 0, duration: 4, currentSrc: 'blob:fixture', readyState: 4,
+    paused: true, error: null, controls: true, preload: kind === 'video' ? 'auto' : 'metadata',
+    videoWidth: 320, videoHeight: 240, closest: () => detail,
+    play: () => new Promise((_, reject) => { rejectPlay = reject; }), pause() { this.paused = true; },
+  });
+  const row = { getAttribute: () => '查看资源 fixture', querySelector: () => ({ textContent: uri }) };
+  const document = Object.assign(new EventTarget(), {
+    documentElement: {},
+    querySelector: selector => selector.startsWith('input') ? {} : selector.includes('audio') && visible ? media : null,
+    querySelectorAll: () => [row],
+    createElement: tag => tag === 'button' ? button : { getContext: () => ({ drawImage() {}, getImageData: () => ({ data: pixel }) }) },
+  });
+  const context = {
+    window: {}, document, location: { pathname: '/resources' }, crypto: { randomUUID: () => 'probe' },
+    DataTransfer: class { files = []; }, AbortSignal, Event,
+    fetch: async (url, options) => {
+      if (url.endsWith('/events')) reports.push(JSON.parse(options.body));
+      return { ok: true, json: async () => [fixture] };
+    },
+    MutationObserver: class { constructor(callback) { mutation = callback; } observe() {} },
+    setInterval: callback => { const id = ++nextTimer; timers.set(id, callback); return id; },
+    clearInterval: id => timers.delete(id),
+    setTimeout: callback => { const id = ++nextTimer; timers.set(id, callback); return id; },
+    clearTimeout: id => timers.delete(id),
+  };
+  vm.runInNewContext(fs.readFileSync(new URL('./media-preview-observer.js', import.meta.url), 'utf8'), context);
+  return {
+    media, button, reports, timers,
+    async ready() { for (let i = 0; i < 20; i++) await Promise.resolve(); visible = true; mutation(); await this.flush(); },
+    async flush() { for (let i = 0; i < 20; i++) await Promise.resolve(); },
+    detach() { media.isConnected = false; visible = false; mutation(); },
+    async rejectAfterClose() { rejectPlay(Error('关闭后play被取消')); await this.flush(); },
+    latest: () => reports.at(-1),
+    setPixel(value) { pixel = value; for (const callback of [...timers.values()]) callback(); },
+  };
+}
+
+test('已卸载媒体迟到error不污染下一个预览，清除按钮与采样计时器', async () => {
+  const h = harness(); await h.ready();
+  assert.equal(h.latest().cases.audio.metadata, true);
+  h.detach(); h.media.error = { code: 4 }; h.media.dispatchEvent(new Event('error')); await h.flush();
+  assert.deepEqual(h.latest().errors, []);
+  assert.equal(h.latest().cases.audio.events.some(event => event.type === 'error'), false);
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.button.removed, true);
+});
+
+test('仍连接的媒体真实error必须失败，不能因生命周期过滤而漏报', async () => {
+  const h = harness(); await h.ready();
+  h.media.error = { code: 4 }; h.media.dispatchEvent(new Event('error')); await h.flush();
+  assert.equal(h.latest().errors.length, 1);
+  assert.match(h.latest().errors[0], /4/);
+  assert.equal(h.latest().cases.audio.error, 4);
+});
+
+test('关闭后的play拒绝与暂停计时回调不得回写已完成预览', async () => {
+  const h = harness(); await h.ready();
+  h.button.onclick({ isTrusted: false }); h.detach(); await h.rejectAfterClose();
+  assert.deepEqual(h.latest().errors, []);
+  assert.equal(h.timers.size, 0);
+});
+
+test('实际H264蓝帧色偏仍识别主色，灰色与绿色不能冒充红蓝帧', async () => {
+  const h = harness('video'); await h.ready();
+  h.media.currentTime = 2.5;
+  h.setPixel([31, 60, 248, 255]); await h.flush();
+  assert.equal(h.latest().cases.video.blue, true);
+  const other = harness('video'); await other.ready(); other.media.currentTime = 2.5;
+  other.setPixel([210, 210, 210, 255]); await other.flush();
+  assert.equal(other.latest().cases.video.blue, false);
+  other.setPixel([0, 255, 0, 255]); await other.flush();
+  assert.equal(other.latest().cases.video.blue, false);
+});

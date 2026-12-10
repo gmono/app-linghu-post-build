@@ -5,8 +5,8 @@ import { createHash } from 'node:crypto';
 
 const directory = process.argv[2], destination = process.argv[3];
 if (!directory || !destination) throw Error('缺少媒体夹具目录或日志路径');
-// 有界生成4秒单声道WAV，不编码Base64、不把资源包读成JS数组。
-const rate = 16000, samples = rate * 4;
+// 有界生成30秒单声道WAV，不编码Base64、不把资源包读成JS数组。
+const rate = 16000, samples = rate * 30;
 const header = Buffer.alloc(44);
 header.write('RIFF'); header.writeUInt32LE(36 + samples * 2, 4); header.write('WAVEfmt ', 8);
 header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);
@@ -22,8 +22,8 @@ try {
   }
 } finally { fs.closeSync(wav); }
 const fixtures = [
-  { file: 'audio.wav', name: '原生媒体专项音频.wav', type: 'audio/wav', kind: 'audio', duration: 4 },
-  { file: 'video.mp4', name: '原生媒体专项视频.mp4', type: 'video/mp4', kind: 'video', duration: 4, width: 320, height: 240 },
+  { file: 'audio.wav', name: '原生媒体专项音频.wav', type: 'audio/wav', kind: 'audio', duration: 30 },
+  { file: 'video.mp4', name: '原生媒体专项视频.mp4', type: 'video/mp4', kind: 'video', duration: 30, colorChangeAt: 10, width: 320, height: 240 },
 ];
 for (const fixture of fixtures) {
   const file = path.join(directory, fixture.file), hash = createHash('sha256');
