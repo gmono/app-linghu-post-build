@@ -86,6 +86,7 @@
     window.dispatchEvent(new Event('linghu-providers-changed'));
     await report({type:'native-coverage-ready',success:true});
   } catch(error) { await report({type:'native-coverage-ready',success:false,message:String(error)}); }
+  const toolState = n=>({name:n.dataset.tool,status:n.dataset.status,expanded:n.querySelector('.tool-call-toggle')?.getAttribute('aria-expanded')==='true',argumentLength:n.querySelector('[data-tool-arguments]')?.textContent.length??0,hasResult:!!n.querySelector('[data-tool-result]')});
   let previousAgent = '';
   setInterval(() => {
     const panel = [...document.querySelectorAll('.mobile-conversation')].find(n=>!n.closest('.ion-page-hidden'));
@@ -96,7 +97,7 @@
     if(!turn)return;
     const thought=turn.querySelector('.thinking-content'),thinking=turn.querySelector('.thinking-toggle'),style=thought?getComputedStyle(thought):null;
     const composer=panel.querySelector('.chat-input-area')?.getBoundingClientRect(),floating=document.querySelector('.mobile-editor[data-mode="chat"] .mobile-preview')?.getBoundingClientRect();
-    const state={type:'native-agent-ui',token:user,mode:panel.closest('.mobile-editor')?.dataset.mode,activity:turn.querySelector('[data-activity]')?.dataset.activity??null,error:panel.querySelector('[role="alert"]')?.textContent??'',thinkingLength:thought?.textContent.length??0,thinkingHeight:thought?.clientHeight??0,thinkingExpanded:thinking?.getAttribute('aria-expanded')==='true',thinkingLabel:thinking?.textContent??'',thinkingMask:style?.maskImage||style?.webkitMaskImage||'',text:turn.querySelector('p')?.textContent??'',stoppable:!!panel.querySelector('.agent-stop-button'),tools:[...turn.querySelectorAll('.tool-call-card')].map(n=>({name:n.dataset.tool,status:n.dataset.status,argumentLength:n.querySelector('pre')?.textContent.length??0,hasResult:n.querySelector('.tool-call-detail')?.textContent.includes('结果')??false})),composerTop:composer?.top,floatingBottom:floating?.bottom};
+    const state={type:'native-agent-ui',token:user,mode:panel.closest('.mobile-editor')?.dataset.mode,activity:turn.querySelector('[data-activity]')?.dataset.activity??null,error:panel.querySelector('[role="alert"]')?.textContent??'',thinkingLength:thought?.textContent.length??0,thinkingHeight:thought?.clientHeight??0,thinkingExpanded:thinking?.getAttribute('aria-expanded')==='true',thinkingLabel:thinking?.textContent??'',thinkingMask:style?.maskImage||style?.webkitMaskImage||'',text:turn.querySelector('p')?.textContent??'',stoppable:!!panel.querySelector('.agent-stop-button'),tools:[...turn.querySelectorAll('.tool-call-card')].map(toolState),composerTop:composer?.top,floatingBottom:floating?.bottom};
     const serialized=JSON.stringify(state);if(serialized!==previousAgent){previousAgent=serialized;report(state);}
   },100);
   let baseline, previous = '', savedTab, hostMismatchSince = 0, keyboardStableSince = 0, keyboardCase = '';

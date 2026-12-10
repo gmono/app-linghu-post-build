@@ -139,7 +139,7 @@ final class IphoneUITests: XCTestCase {
         stage("parameters-half"); ui("参数未完即显示卡片") { self.hasTool($0, "read_project", "receiving") }
         let parameter = lastButton(app, "read_project · 接收参数 · 展开详情")
         reveal(parameter, app); parameter.tap()
-        ui("接收参数可展开") { (self.tool($0, "read_project")["argumentLength"] as? Int ?? 0) > 0 }
+        ui("接收参数可展开") { self.tool($0, "read_project")["expanded"] as? Bool == true && (self.tool($0, "read_project")["argumentLength"] as? Int ?? 0) > 0 }
         release("parameters-half"); stage("parameters-full")
         ui("接收完整参数") { (self.tool($0, "read_project")["argumentLength"] as? Int ?? 0) > 70 }
         let close = lastButton(app, "read_project · 接收参数 · 收起详情")
