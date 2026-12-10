@@ -1,0 +1,114 @@
+name: 独立Workspace Manager跨平台验证
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 私有源码完整提交SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-manager-${{ inputs.source_ref }}
+  cancel-in-progress: false
+
+jobs:
+  manager:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+            executable: linghu-workspace-manager
+          - os: windows-latest
+            platform: windows-x86_64
+            executable: linghu-workspace-manager.exe
+          - os: macos-15-intel
+            platform: macos-x86_64
+            executable: linghu-workspace-manager
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      SOURCE_REF: ${{ inputs.source_ref }}
+      PLATFORM: ${{ matrix.platform }}
+      EXECUTABLE: ${{ matrix.executable }}
+      CARGO_TARGET_DIR: ${{ runner.temp }}/manager-target
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+      CARGO_PROFILE_DEV_LTO: 'off'
+      CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_STRIP: debuginfo
+      CARGO_PROFILE_TEST_LTO: 'off'
+      CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_INCREMENTAL: 'false'
+    defaults:
+      run:
+        working-directory: source
+        shell: bash
+    steps:
+      - name: 校验完整源码引用
+        working-directory: ${{ github.workspace }}
+        run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - name: 只读取得指定私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 固定源码和工具链证据
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          mkdir -p tmp/manager-delivery
+          rustc -Vv > tmp/manager-delivery/toolchain.txt
+          cargo --version >> tmp/manager-delivery/toolchain.txt
+      - name: 执行Manager真实单元测试
+        run: cargo test --locked --manifest-path tools/workspace-manager/Cargo.toml
+      - name: 编译独立可执行程序
+        run: cargo build --locked --release --manifest-path tools/workspace-manager/Cargo.toml
+      - name: 核对程序和生成归档清单
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import crypto from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+          if(sha!==process.env.SOURCE_REF)throw Error('源码SHA不匹配');
+          const executable=process.env.EXECUTABLE;
+          const input=path.join(process.env.CARGO_TARGET_DIR,'release',executable);
+          const output=path.join('tmp/manager-delivery',executable);
+          fs.copyFileSync(input,output);
+          const bytes=fs.readFileSync(output);
+          if(bytes.length<10000)throw Error('程序尺寸异常');
+          const head=bytes.subarray(0,4).toString('hex');
+          const platform=process.env.PLATFORM;
+          if(platform.startsWith('windows-')&&!head.startsWith('4d5a'))throw Error('缺少PE头');
+          if(platform.startsWith('linux-')&&head!=='7f454c46')throw Error('缺少ELF头');
+          if(platform.startsWith('macos-')&&!['cffaedfe','feedfacf'].includes(head))throw Error('缺少Mach-O头');
+          fs.writeFileSync('tmp/manager-delivery/manifest.json',JSON.stringify({sourceCommit:sha,platform,file:executable,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),unitTestsPassed:true,physicalRemotePhoneVerified:false,createdAt:new Date().toISOString()},null,2)+'\n');
+          JS
+      - name: 归档当前平台Manager及清单
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-manager-${{ matrix.platform }}-${{ inputs.source_ref }}
+          path: source/tmp/manager-delivery/
+          if-no-files-found: error
+          retention-days: 7
