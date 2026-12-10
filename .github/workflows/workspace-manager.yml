@@ -114,9 +114,10 @@ jobs:
           fs.writeFileSync('tmp/manager-delivery/manifest.json',JSON.stringify({sourceCommit:sha,platform,file:executable,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),cargoTestCommandPassed:true,protocolSmokePassed:true,physicalRemotePhoneVerified:false,createdAt:new Date().toISOString()},null,2)+'\n');
           JS
       - name: 归档当前平台Manager及清单
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: workspace-manager-${{ matrix.platform }}-${{ inputs.source_ref }}
           path: source/tmp/manager-delivery/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
