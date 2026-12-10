@@ -1,0 +1,123 @@
+name: iPhone 独立编译日志诊断
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 私有源码完整提交 SHA
+        type: string
+        required: true
+        default: '0178fe10236f2fff16601df24dc6f259b382b94d'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-compile-diagnostics-${{ inputs.source_ref }}
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      SOURCE_REF: ${{ inputs.source_ref }}
+    defaults:
+      run:
+        working-directory: source
+        shell: bash
+    steps:
+      - name: 校验完整源码引用
+        working-directory: ${{ github.workspace }}
+        run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - name: 取得独立编译采集工具
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          show-progress: false
+          path: build-tools
+      - name: 只读取得指定私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 固定编译环境与源码证据
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          mkdir -p tmp/iphone-compile
+          xcodebuild -version > tmp/iphone-compile/xcode-version.txt
+          test "$(sed -n '1p' tmp/iphone-compile/xcode-version.txt)" = 'Xcode 16.4'
+          git rev-parse HEAD > tmp/iphone-compile/source-commit.txt
+          test "$(cat tmp/iphone-compile/source-commit.txt)" = "$SOURCE_REF"
+          rustc --version > tmp/iphone-compile/rust-version.txt
+          cargo --version >> tmp/iphone-compile/rust-version.txt
+      - name: 单次详细编译并逐字节还原冻结文件
+        run: |
+          set -euo pipefail
+          report="$PWD/tmp/iphone-compile"
+          backup="$RUNNER_TEMP/linghu-compile-frozen-source.tar"
+          git ls-files -z -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows > "$RUNNER_TEMP/linghu-compile-frozen-paths"
+          tar --null -T "$RUNNER_TEMP/linghu-compile-frozen-paths" -cf "$backup"
+          trap 'tar -xf "$backup"' EXIT
+          node scripts/check-xcode-format.mjs
+          # 仅隔离checkout使用原已验证的模拟器SDK切换；不提交或上传冻结工程。
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const file='src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj';
+          const text=fs.readFileSync(file,'utf8');
+          if(!text.includes('SDKROOT = iphoneos;'))throw Error('冻结SDK基线不一致');
+          fs.writeFileSync(file,text.replaceAll('SDKROOT = iphoneos;','SDKROOT = iphonesimulator;'));
+          fs.writeFileSync('tmp/iphone-compile/diagnostic-config.json',JSON.stringify({build:{beforeBuildCommand:'pnpm build && node ../build-tools/ios-smoke/instrument-runtime.mjs dist'}}));
+          NODE
+          set +e
+          pnpm exec tauri -vv ios build --ci --no-sign --target x86_64 --config "$report/diagnostic-config.json" 2>&1 | node ../build-tools/ios-smoke/compile-diagnostics.mjs stream "$PWD" "$report/build.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          printf '{"compileExitCode":%s,"logCaptureExitCode":%s}\n' "${statuses[0]}" "${statuses[1]}" > "$report/build-result.json"
+          test "${statuses[1]}" -eq 0
+          exit "${statuses[0]}"
+      - name: 核对冻结工程和既有流程已还原
+        if: always()
+        run: git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows
+      - name: 保存隐藏凭据后的 Xcode 活动日志与清单
+        if: always()
+        run: node ../build-tools/ios-smoke/compile-diagnostics.mjs collect "$PWD" "$PWD/tmp/iphone-compile"
+      - name: 上传独立编译诊断文本
+        if: always()
+        id: diagnostics
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-compile-diagnostics
+          path: source/tmp/iphone-compile/
+          if-no-files-found: error
+          retention-days: 7
+      - name: 上传网络故障固定等待五秒
+        if: always() && steps.diagnostics.outcome == 'failure'
+        run: sleep 5
+      - name: 重试上传独立编译诊断文本
+        if: always() && steps.diagnostics.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-compile-diagnostics
+          overwrite: true
+          path: source/tmp/iphone-compile/
+          if-no-files-found: error
+          retention-days: 7
