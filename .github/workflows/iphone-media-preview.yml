@@ -85,11 +85,12 @@ jobs:
             sleep 1
           done
           exit 1
+      - name: 准备固定版本的原生诊断生成工具
+        run: bash ios-smoke/prepare-xcodegen.sh
       - name: 原生可信触摸验证持久化及音视频播放
         timeout-minutes: 12
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
           cp ios-smoke/Host.swift ios-smoke/project.yml tmp/result/
           cp ios-smoke/MediaPreviewProbe.swift tmp/result/IphoneUITests.swift
           xcodegen generate --spec tmp/result/project.yml --project tmp/result

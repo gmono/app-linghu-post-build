@@ -34,3 +34,5 @@ Actions Secret `SOURCE_DEPLOY_KEY` 是仅允许读取主仓库的专用部署密
 独立Manager三平台验证使用`workspace-manager.yml`，需传私有源码完整SHA；分别在Linux、Windows、macOS编译、运行Rust测试并上传独立程序、工具链与SHA-256清单。此流程不修改既有iOS流程、不接收签名材料；编译成功不等同物理手机或Podman虚拟机运行验收。
 
 Manager流程还通过真实程序运行认证、64KiB二进制资源往返、改名/删除、路径拒绝和进程重启持久化；报告独立归档。它不执行Podman，不代表容器运行验证。
+
+独立原生诊断使用官方XcodeGen 2.46.0预编译包，固定大小与SHA-256，单独准备后才开始XCTest计时；不再通过Homebrew更新临时编译最新工具。正式iPhone构建和签名入口保持原样。

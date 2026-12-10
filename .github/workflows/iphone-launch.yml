@@ -212,10 +212,11 @@ jobs:
           if(fs.existsSync(diagnostics)){const out=path.join(report,'DiagnosticReports');fs.mkdirSync(out,{recursive:true});for(const name of fs.readdirSync(diagnostics))if(/灵狐|LinghuPost/.test(name)&&/\.(ips|crash)$/.test(name))fs.copyFileSync(path.join(diagnostics,name),path.join(out,name));}
           if(!results.filter(r=>r.stage!=='baseline').every(r=>r.aliveAfter45Seconds))throw Error('ASCII 路径版本未通过实际启动检查，不能交付');
           NODE
+      - name: 准备固定版本的原生诊断生成工具
+        run: bash ../build-tools/ios-smoke/prepare-xcodegen.sh
       - name: 复用原项目 XCTest 验证 iPhone 原生交互
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
           report="$PWD/tmp/iphone-launch"
           cp ../build-tools/ios-smoke/*.swift ../build-tools/ios-smoke/project.yml "$report/"
           xcodegen generate --spec "$report/project.yml" --project "$report"
