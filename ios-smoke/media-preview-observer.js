@@ -63,11 +63,11 @@
     const ownLoad = Object.getOwnPropertyDescriptor(media, 'load');
     const originalLoad = media.load;
     if (typeof originalLoad === 'function') media.load = function (...args) {
-      entry.events.push({ type: 'load-call', time: media.currentTime, stack: new Error().stack?.slice(0, 3000) });
+      entry.events.push({ type: 'load-call', at: Date.now(), time: media.currentTime, stack: new Error().stack?.slice(0, 3000) });
       report(); return originalLoad.apply(this, args);
     };
     const sourceObserver = new MutationObserver(records => {
-      for (const record of records) entry.events.push({ type: 'source-attribute', attribute: record.attributeName, previous: record.oldValue, value: media.getAttribute(record.attributeName), time: media.currentTime });
+      for (const record of records) entry.events.push({ type: 'source-attribute', at: Date.now(), attribute: record.attributeName, previous: record.oldValue, value: media.getAttribute(record.attributeName), time: media.currentTime });
       report();
     });
     sourceObserver.observe(media, { attributes: true, attributeOldValue: true, attributeFilter: ['src', 'preload', 'poster'] });
@@ -96,7 +96,8 @@
       } else {
         pauseToken++;
         entry.action = entry.action === 'initial' ? 'play' : 'resume';
-        entry.resumed = entry.action === 'resume';
+        // 恢复点击只是意图；必须观测到真实播放时钟前进，不能用旧进度冒充恢复成功。
+        if (entry.action === 'resume') { entry.resumed = false; entry.resumeSample = { before: media.currentTime, after: media.currentTime, advanced: false }; }
         // 在可信原生tap回调中同步调用，不在await或timer之后伪造用户激活。
         const playing = media.play();
         control.textContent = '诊断暂停'; control.setAttribute('aria-label', '诊断暂停');
@@ -107,6 +108,10 @@
     const snapshot = () => {
       if (disposeIfDetached()) return;
       Object.assign(entry, { connected: true, currentTime: media.currentTime, duration: Number.isFinite(media.duration) ? media.duration : null, readyState: media.readyState, paused: media.paused, error: media.error?.code ?? null, source: media.currentSrc, preload: media.preload, controls: media.controls, playsInline: media.playsInline ?? false });
+      if (entry.resumeSample) {
+        entry.resumeSample.after = media.currentTime;
+        if (!media.paused && media.currentTime > entry.resumeSample.before + 0.2) { entry.resumeSample.advanced = true; entry.resumed = true; }
+      }
       entry.metadata = media.readyState >= 1 && Math.abs(media.duration - resource.duration) < 0.15 && media.currentSrc.startsWith('blob:');
       if (resource.kind === 'video') {
         Object.assign(entry, { width: media.videoWidth, height: media.videoHeight });
@@ -128,7 +133,7 @@
     for (const type of ['loadstart', 'emptied', 'abort', 'suspend', 'stalled', 'seeking', 'seeked', 'loadedmetadata', 'playing', 'pause', 'ended', 'error', 'webkitbeginfullscreen', 'webkitendfullscreen']) {
       const listener = () => {
         if (disposeIfDetached()) return;
-        entry.events.push({ type, time: media.currentTime, connected: true, code: media.error?.code ?? null });
+        entry.events.push({ type, at: Date.now(), time: media.currentTime, connected: true, code: media.error?.code ?? null });
         if (type === 'webkitbeginfullscreen') entry.fullscreen = true;
         if (type === 'webkitendfullscreen') entry.fullscreen = false;
         if (type === 'error') fail('真实媒体元素解码错误：' + media.error?.code);

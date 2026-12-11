@@ -38,8 +38,9 @@ final class MediaPreviewProbe: XCTestCase {
             waitFor(kind + "实际播放进度") { value in
                 let entry = (value["cases"] as? [String: [String: Any]])?[kind]
                 return entry?["paused"] as? Bool == false && entry?["trusted"] as? Bool == true
-                    && (entry?["currentTime"] as? Double ?? 0) > 0.2
-                    && (kind != "video" || entry?["red"] as? Bool == true)
+                    // 上次真实失败发生在10.697秒暂停；明确覆盖换色后的区间，不能只暂停片头。
+                    && (entry?["currentTime"] as? Double ?? 0) > (kind == "video" ? 10.25 : 0.2)
+                    && (kind != "video" || entry?["red"] as? Bool == true && entry?["blue"] as? Bool == true)
             }
             tap(app.buttons["诊断暂停"].firstMatch, "可信原生点击暂停")
             waitFor(kind + "暂停后时钟稳定") { value in

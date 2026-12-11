@@ -97,3 +97,21 @@ test('重载诊断保留原调用及返回值，卸载恢复原方法', async ()
   h.detach(); assert.equal(h.media.load, original);
   assert.equal(h.media.load(), 'original-load'); assert.equal(h.loads(), 2);
 });
+
+test('恢复播放必须有实际时钟前进，点击与旧进度不能冒充恢复成功', async () => {
+  const h = harness('video'); await h.ready();
+  h.media.currentTime = 1; h.setPixel([255, 0, 0, 255]);
+  h.media.currentTime = 2.5; h.media.paused = false; h.setPixel([31, 60, 248, 255]);
+  h.button.onclick({ isTrusted: true }); h.setPixel([31, 60, 248, 255]); await h.flush();
+  assert.equal(h.latest().cases.video.pausedStable, true);
+  h.button.onclick({ isTrusted: true }); h.setPixel([31, 60, 248, 255]); await h.flush();
+  assert.equal(h.latest().cases.video.resumed, false);
+  assert.equal(h.latest().cases.video.completed, false);
+  h.media.paused = false; h.media.currentTime = 2.6;
+  h.setPixel([31, 60, 248, 255]); await h.flush();
+  assert.equal(h.latest().cases.video.resumed, false);
+  h.media.currentTime = 2.8; h.setPixel([31, 60, 248, 255]); await h.flush();
+  assert.equal(h.latest().cases.video.resumeSample.advanced, true);
+  assert.equal(h.latest().cases.video.resumed, true);
+  assert.equal(h.latest().cases.video.completed, true);
+});
