@@ -40,3 +40,5 @@ Manager流程还通过真实程序运行认证、64KiB二进制资源往返、�
 启动诊断允许显式指定独立夹具完整提交SHA，以复用已归档的同源码程序验证检查工具修复。产品源码、模拟器包与夹具版本分别记录，不能把夹具版本当作新产品源码。最终72场景汇总及原始状态保存为JSON，原有请求计数和零错误断言保持不变。
 
 独立容器验收使用手动`workspace-podman.yml`，输入私有源码完整SHA，在GitHub原生Windows和macOS下载固定官方Podman5.2.5并核对字节数与SHA-256。真实程序按需建立专用Machine／connection，再验证Ubuntu22.04、Shell输出、取消、持久化及删除；结束仅停止本实例VM。报告记录backend、Machine身份、来源SHA及宿主能力。此流程不使用本地Windows Docker，不修改既有iOS流程，不上传配置令牌、源码或VM磁盘；Runner不具备虚拟化能力时保留失败证据，不能将编译通过当容器通过。
+
+独立FFmpeg核心重建使用手动`ffmpeg-core.yml`，只消费`ffmpeg-build/source-lock.json`中的公开上游归档，不取得私有应用源码。完整配方保留x264／x265等原有能力，生成实际源码包、补丁及哈希，执行真实WASM编码和独立音画解码；详细边界见`ffmpeg-build/README.md`。候选附件不是正式核心替换、长期源码分发或手机验收。

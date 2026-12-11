@@ -1,0 +1,69 @@
+name: 锁定源码重建FFmpeg核心
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ffmpeg-core-source-build
+  cancel-in-progress: false
+
+jobs:
+  core:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          show-progress: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 只在一次性Runner腾出构建空间
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h "$RUNNER_TEMP"
+          echo "FFMPEG_BUILD_ROOT=$RUNNER_TEMP/ffmpeg-source-build" >> "$GITHUB_ENV"
+      - name: 验证源码输入拒绝与归档边界
+        working-directory: ffmpeg-build
+        run: python3 -m unittest -v prepare_test
+      - name: 下载校验锁定源码并生成配方
+        run: python3 ffmpeg-build/prepare.py --work "$FFMPEG_BUILD_ROOT" --cache "$RUNNER_TEMP/ffmpeg-source-cache"
+      - name: 打包实际使用的公开源码、补丁与构建脚本
+        run: |
+          set -euo pipefail
+          mkdir -p "$FFMPEG_BUILD_ROOT/delivery"
+          tar -C "$FFMPEG_BUILD_ROOT" -czf "$FFMPEG_BUILD_ROOT/delivery/ffmpeg-corresponding-source.tar.gz" context recipe source-tree.json source-provenance.json
+      - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 2
+      - name: 从锁定输入编译完整单线程核心
+        run: bash ffmpeg-build/build.sh "$FFMPEG_BUILD_ROOT"
+      - name: 独立执行WASM编码器、实际音画与错误恢复检查
+        run: |
+          set -euo pipefail
+          command -v ffmpeg
+          node ffmpeg-build/check-core.mjs "$FFMPEG_BUILD_ROOT/binary/dist/esm" "$FFMPEG_BUILD_ROOT/delivery/check"
+      - name: 记录构建产物和源码包哈希
+        run: python3 ffmpeg-build/finish.py "$FFMPEG_BUILD_ROOT"
+      - name: 保存公开源码包、核心和实际验收结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-core-source-build-${{ github.sha }}
+          path: |
+            ${{ env.FFMPEG_BUILD_ROOT }}/delivery/
+            ${{ env.FFMPEG_BUILD_ROOT }}/source-provenance.json
+            ${{ env.FFMPEG_BUILD_ROOT }}/buildkit-metadata.json
+            ${{ env.FFMPEG_BUILD_ROOT }}/binary/build-evidence/
+          if-no-files-found: warn
+          retention-days: 7
