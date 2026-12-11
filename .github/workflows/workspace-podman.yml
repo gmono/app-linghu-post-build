@@ -1,0 +1,100 @@
+name: Workspace专用Podman Machine原生验证
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 私有源码完整提交SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-podman-${{ inputs.source_ref }}
+  cancel-in-progress: false
+
+jobs:
+  container:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            executable: linghu-workspace-manager.exe
+          - os: macos-15-intel
+            platform: macos-x86_64
+            executable: linghu-workspace-manager
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      SOURCE_REF: ${{ inputs.source_ref }}
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+      CARGO_PROFILE_DEV_LTO: 'off'
+      CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_STRIP: debuginfo
+      CARGO_PROFILE_TEST_LTO: 'off'
+      CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+    defaults:
+      run:
+        working-directory: source
+        shell: bash
+    steps:
+      - name: 校验不可变源码引用
+        working-directory: ${{ github.workspace }}
+        run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          show-progress: false
+          path: build-tools
+      - uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 配置隔离的编译与诊断目录
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/manager-machine-target" >> "$GITHUB_ENV"
+          mkdir -p tmp/manager-machine-evidence
+          rustc -Vv > tmp/manager-machine-evidence/toolchain.txt
+          cargo --version >> tmp/manager-machine-evidence/toolchain.txt
+      - name: 检查后端契约并编译真实程序
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path tools/workspace-manager/Cargo.toml
+          cargo build --locked --manifest-path tools/workspace-manager/Cargo.toml
+      - name: 安装锁定的官方Podman5.2.5
+        run: node ../build-tools/manager-smoke/install-podman.mjs "$RUNNER_TEMP/linghu-podman-program"
+      - name: 真实Machine、Ubuntu、Shell、取消及持久化
+        run: node ../build-tools/manager-smoke/check-podman.mjs "$CARGO_TARGET_DIR/debug/${{ matrix.executable }}" "$PODMAN_EXECUTABLE" "$RUNNER_TEMP/linghu-manager-machine" tmp/manager-machine-evidence/container-check.json
+      - name: 保存发行包校验清单
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/linghu-podman-program/installation.json"; then
+            cp "$RUNNER_TEMP/linghu-podman-program/installation.json" tmp/manager-machine-evidence/podman-installation.json
+          fi
+          git rev-parse HEAD > tmp/manager-machine-evidence/source-commit.txt
+      - name: 归档原生容器证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-podman-${{ matrix.platform }}
+          path: source/tmp/manager-machine-evidence/
+          if-no-files-found: warn
+          retention-days: 7
