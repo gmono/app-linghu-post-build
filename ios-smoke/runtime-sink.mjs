@@ -42,7 +42,7 @@ http.createServer((request, response) => {
   request.on('data', chunk => { body += chunk; if (body.length > 32_768) request.destroy(); });
   request.on('end', () => {
     try {
-      const value = JSON.parse(body);
+      const value = { ...JSON.parse(body), receivedAt: Date.now(), receivedMonotonicMs: performance.now() };
       if (request.url === '/coverage/start') {
         const projectId = keyboard.latest?.path?.match(/^\/edit\/(?:html|image|drawing|designer)\/([a-f0-9-]+)$/)?.[1];
         if (!projectId || !['preview', 'chat'].includes(value.mode) || !['normal','stop-thinking','stop-parameters','stop-running','stop-text','interrupt-old','plain','error','retry','summary'].includes(value.name)) { response.writeHead(400); response.end(); return; }
@@ -50,7 +50,7 @@ http.createServer((request, response) => {
         const calls = value.name === 'normal' ? [read, functionCall('native-snapshot', 'get_snapshot', {}), functionCall('native-denied', 'read_resource', { id: '00000000-0000-4000-8000-000000000000', offset: 0, limit: 100 })] : [read];
         scene = fixture.scene(value.name, calls);
         const token = 'native-' + (status.coverage.records.length + fixture.requests.length + 1);
-        status.coverage.current = { path: keyboard.latest.path, mode: value.mode, name: value.name, token };
+        status.coverage.current = { path: keyboard.latest.path, mode: value.mode, name: value.name, token, startedAt: value.receivedAt };
         response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ token })); return;
       }
       if (request.url === '/coverage/release') {

@@ -6,6 +6,21 @@
       body: JSON.stringify({ time: Date.now(), path: location.pathname, ...event }),
     }).catch(() => {});
   };
+  // 只记录原生检查的固定token，不记录普通用户输入，不阻止或合成任何事件。
+  const observeSendInput = event => {
+    const button = event.composedPath().find(node => node?.matches?.('.agent-send-button'));
+    if (!button) return;
+    const composer = button.closest('.mobile-conversation');
+    const token = composer?.querySelector('textarea')?.value?.trim();
+    if (!/^native-\d+$/.test(token ?? '')) return;
+    report({ type: 'native-send-input', event: event.type, token, trusted: event.isTrusted, eventTimestamp: event.timeStamp, sampledMonotonicMs: performance.now(), disabled: button.disabled === true });
+  };
+  for (const type of ['pointerdown', 'pointerup', 'click']) document.addEventListener(type, observeSendInput, { capture: true, passive: true });
+  let previousTick = performance.now();
+  setInterval(() => {
+    const sampled = performance.now(), elapsedMs = sampled - previousTick; previousTick = sampled;
+    if (elapsedMs > 1250 && document.querySelector('.mobile-editor')) report({ type: 'webview-loop-delay', elapsedMs, sampledMonotonicMs: sampled });
+  }, 1000);
   window.addEventListener('error', event => report({ type: 'error', message: event.message, stack: event.error?.stack }));
   window.addEventListener('unhandledrejection', event => report({ type: 'rejection', message: String(event.reason), stack: event.reason?.stack }));
   for (const operation of ['pushState', 'replaceState']) {
