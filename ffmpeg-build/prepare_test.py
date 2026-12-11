@@ -1,12 +1,59 @@
 """验证归档完整性及越界拒绝，避免源码包悄悄使用错误输入。"""
 import io
+import importlib.util
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import Mock
 import zipfile
 
 from prepare import digest, source_archive, unpack
+
+
+spec = importlib.util.spec_from_file_location("npm_install", Path(__file__).with_name("npm-install.py"))
+npm_install = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(npm_install)
+
+
+class NpmInstallTests(unittest.TestCase):
+    def test_network_failures_retry_every_five_seconds_without_internal_retry(self):
+        run = Mock(side_effect=[
+            subprocess.CompletedProcess([], 1, '{"error":{"code":"ECONNRESET"}}'),
+            subprocess.CompletedProcess([], 1, '{"error":{"code":"E503"}}'),
+            subprocess.CompletedProcess([], 0, '{"added":2}'),
+        ])
+        sleep = Mock()
+        self.assertEqual(npm_install.install(run, sleep), 0)
+        self.assertEqual([call.args for call in sleep.call_args_list], [(5,), (5,)])
+        for call in run.call_args_list:
+            self.assertIn("--fetch-retries=0", call.args[0])
+
+    def test_authentication_integrity_and_lock_errors_do_not_retry(self):
+        for code in ("E401", "E403", "E404", "EINTEGRITY", "EUSAGE"):
+            with self.subTest(code=code):
+                run = Mock(return_value=subprocess.CompletedProcess([], 1, '{"error":{"code":"' + code + '"}}'))
+                sleep = Mock()
+                self.assertEqual(npm_install.install(run, sleep), 1)
+                run.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_signal_or_non_json_failure_does_not_retry(self):
+        for status, output, expected in ((-9, '{"error":{"code":"ECONNRESET"}}', 137),
+                                         (134, "invalid array length", 134)):
+            with self.subTest(status=status):
+                run = Mock(return_value=subprocess.CompletedProcess([], status, output))
+                sleep = Mock()
+                self.assertEqual(npm_install.install(run, sleep), expected)
+                sleep.assert_not_called()
+
+    def test_stop_interrupts_network_retry(self):
+        run = Mock(return_value=subprocess.CompletedProcess([], 1, '{"error":{"code":"ETIMEDOUT"}}'))
+        sleep = Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            npm_install.install(run, sleep)
+        run.assert_called_once()
 
 
 class SourceInputTests(unittest.TestCase):
