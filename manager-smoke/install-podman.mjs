@@ -36,7 +36,9 @@ for(;;){
 let executable;
 if(process.platform==='win32'){
   const destination=path.join(root,'program');await fs.mkdir(destination,{recursive:true});
-  execFileSync('tar.exe',['-xf',archive,'-C',destination],{stdio:'inherit'});
+  if(!process.env.SystemRoot||!path.isAbsolute(process.env.SystemRoot))throw Error('Windows系统目录无效，不能选择原生解压程序');
+  const nativeTar=path.join(process.env.SystemRoot,'System32','tar.exe');
+  execFileSync(nativeTar,['-xf',archive,'-C',destination],{stdio:'inherit'});
   const matches=[];let count=0;
   async function walk(folder){for(const e of await fs.readdir(folder,{withFileTypes:true})){if(++count>5000)throw Error('发行包文件数异常');const file=path.join(folder,e.name);if(e.isDirectory())await walk(file);else if(e.name==='podman.exe')matches.push(file);}}
   await walk(destination);if(matches.length!==1)throw Error('Podman程序不唯一');executable=matches[0];
