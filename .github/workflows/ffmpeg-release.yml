@@ -1,0 +1,77 @@
+name: 发布已验证FFmpeg核心与完整对应源码
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 已成功的独立FFmpeg构建运行ID
+        required: true
+        type: string
+      recipe_sha:
+        description: 该构建对应的公开配方完整提交SHA
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: ffmpeg-core-source-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: ${{ inputs.source_run_id }}
+      RECIPE_SHA: ${{ inputs.recipe_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+      - name: 检查采集与源码验证器
+        working-directory: ffmpeg-build
+        run: python3 -m unittest -v verify_delivery_test collect_candidate_test
+      - name: 采集实际成功构建并核对官方附件
+        run: python3 ffmpeg-build/collect_candidate.py "$SOURCE_RUN" "$RECIPE_SHA" "$RUNNER_TEMP/ffmpeg-release"
+      - name: 核对核心、WASM报告和完整对应源码
+        run: |
+          set -euo pipefail
+          python3 ffmpeg-build/verify_delivery.py "$RUNNER_TEMP/ffmpeg-release/extracted/delivery" "$GITHUB_WORKSPACE" "$RECIPE_SHA" "$RUNNER_TEMP/ffmpeg-release/source-check.json"
+      - name: 形成长期同址下载并发布
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="ffmpeg-core-0.12.10-locked-$RECIPE_SHA"
+          root="$RUNNER_TEMP/ffmpeg-release"
+          delivery="$root/extracted/delivery"
+          python3 - "$root" "$SOURCE_RUN" "$RECIPE_SHA" <<'PY'
+          import json,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          source=json.loads((root/'source-check.json').read_text())
+          artifact=json.loads((root/'artifact-check.json').read_text())
+          (root/'发布说明.md').write_text(
+            '# 锁定源码构建的独立FFmpeg核心\n\n'
+            '此发布只包含公开第三方核心、实际使用的完整对应源码、补丁、配方和核验报告。'
+            '核心与源码在同一固定Release下载，不依赖七天有效的CI附件。\n\n'
+            f'来源配方：`{sys.argv[3]}`；实际成功构建：{artifact["runUrl"]}。\n\n'
+            f'实际源码条目：{source["contextFilesVerified"]}；配方文件：{source["recipeFilesVerified"]}。'
+            'WASM编码器、滤镜、有声音画与错误恢复检查已通过；文件大小和SHA-256见manifest.json。\n\n'
+            '核心保留GPL编码器，适用GPL-2.0-or-later，完整许可和版权声明包含在对应源码包中。'
+            '源码包包含context、recipe、source-tree.json和source-provenance.json；复建说明见recipe/README.md。\n\n'
+            '此发布不包含应用、私有源码、模型凭据或签名材料，不代表应用产品组合许可已核定，'
+            '也不代表物理手机验收或字节可重复构建已经通过。\n')
+          PY
+          # 先完整上传草稿再公开；不覆盖任何已存在的同名Release或附件。
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$RECIPE_SHA" --draft --title "锁定源码FFmpeg核心 ${RECIPE_SHA:0:12}" --notes-file "$root/发布说明.md" \
+            "$delivery/core/ffmpeg-core.js" "$delivery/core/ffmpeg-core.wasm" "$delivery/ffmpeg-corresponding-source.tar.gz" \
+            "$delivery/manifest.json" "$delivery/check/core-check.json" "$root/source-check.json" "$root/artifact-check.json"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets

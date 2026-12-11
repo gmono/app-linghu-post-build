@@ -42,3 +42,5 @@ Manager流程还通过真实程序运行认证、64KiB二进制资源往返、�
 独立容器验收使用手动`workspace-podman.yml`，输入私有源码完整SHA，在GitHub原生Windows和macOS下载固定官方Podman5.2.5并核对字节数与SHA-256。真实程序按需建立专用Machine／connection，再验证Ubuntu22.04、Shell输出、取消、持久化及删除；结束仅停止本实例VM。报告记录backend、Machine身份、来源SHA及宿主能力。此流程不使用本地Windows Docker，不修改既有iOS流程，不上传配置令牌、源码或VM磁盘；Runner不具备虚拟化能力时保留失败证据，不能将编译通过当容器通过。
 
 独立FFmpeg核心重建使用手动`ffmpeg-core.yml`，只消费`ffmpeg-build/source-lock.json`中的公开上游归档，不取得私有应用源码。完整配方保留x264／x265等原有能力，生成实际源码包、补丁及哈希，执行真实WASM编码和独立音画解码；详细边界见`ffmpeg-build/README.md`。候选附件不是正式核心替换、长期源码分发或手机验收。
+
+独立FFmpeg长期分发入口为`ffmpeg-release.yml`，输入已成功的核心构建ID与完整配方SHA；先核对官方附件、WASM产物身份和完整实际源码树，再把核心与对应源码一起发布到固定Release。公开Git仍不提交二进制或私有应用源码。实现和未覆盖的产品组合边界见`ffmpeg-build/README.md`；只有实际发布并下载回读后才计渠道完成。
