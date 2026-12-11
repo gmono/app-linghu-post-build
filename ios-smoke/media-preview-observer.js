@@ -59,12 +59,26 @@
     const canvas = document.createElement('canvas'); canvas.width = 1; canvas.height = 1;
     const context = canvas.getContext('2d', { willReadFrequently: true });
     let pauseToken = 0, pauseTimer, timer, disposed = false;
+    // 只观察调用和属性变化，不改变load/src/currentTime或播放策略。
+    const ownLoad = Object.getOwnPropertyDescriptor(media, 'load');
+    const originalLoad = media.load;
+    if (typeof originalLoad === 'function') media.load = function (...args) {
+      entry.events.push({ type: 'load-call', time: media.currentTime, stack: new Error().stack?.slice(0, 3000) });
+      report(); return originalLoad.apply(this, args);
+    };
+    const sourceObserver = new MutationObserver(records => {
+      for (const record of records) entry.events.push({ type: 'source-attribute', attribute: record.attributeName, previous: record.oldValue, value: media.getAttribute(record.attributeName), time: media.currentTime });
+      report();
+    });
+    sourceObserver.observe(media, { attributes: true, attributeOldValue: true, attributeFilter: ['src', 'preload', 'poster'] });
     const listeners = [];
     const disposeIfDetached = () => {
       if (media.isConnected) return false;
       if (!disposed) {
         disposed = true; pauseToken++;
         clearInterval(timer); clearTimeout(pauseTimer);
+        sourceObserver.disconnect();
+        if (typeof originalLoad === 'function') { if (ownLoad) Object.defineProperty(media, 'load', ownLoad); else delete media.load; }
         for (const [type, listener] of listeners) media.removeEventListener(type, listener);
         control.onclick = null; control.remove(); active.delete(disposeIfDetached);
         entry.connected = false; report();
@@ -78,7 +92,7 @@
       if (!media.paused) {
         media.pause(); entry.action = 'pause'; const time = media.currentTime, token = ++pauseToken;
         control.textContent = '诊断继续'; control.setAttribute('aria-label', '诊断继续');
-        pauseTimer = setTimeout(() => { if (!disposeIfDetached() && pauseToken === token) { entry.pausedStable = media.paused && Math.abs(media.currentTime - time) < 0.025; report(); } }, 450);
+        pauseTimer = setTimeout(() => { if (!disposeIfDetached() && pauseToken === token) { entry.pauseSample = { before: time, after: media.currentTime, paused: media.paused }; entry.pausedStable = media.paused && Math.abs(media.currentTime - time) < 0.025; report(); } }, 450);
       } else {
         pauseToken++;
         entry.action = entry.action === 'initial' ? 'play' : 'resume';
@@ -111,7 +125,7 @@
       entry.completed = entry.metadata && entry.pausedStable && entry.resumed && entry.trusted === true && entry.currentTime > 2.3 && entry.error === null && (resource.kind === 'audio' || entry.red && entry.blue);
       report();
     };
-    for (const type of ['loadedmetadata', 'playing', 'pause', 'ended', 'error', 'webkitbeginfullscreen', 'webkitendfullscreen']) {
+    for (const type of ['loadstart', 'emptied', 'abort', 'suspend', 'stalled', 'seeking', 'seeked', 'loadedmetadata', 'playing', 'pause', 'ended', 'error', 'webkitbeginfullscreen', 'webkitendfullscreen']) {
       const listener = () => {
         if (disposeIfDetached()) return;
         entry.events.push({ type, time: media.currentTime, connected: true, code: media.error?.code ?? null });
