@@ -116,9 +116,11 @@
       if (resource.kind === 'video') {
         Object.assign(entry, { width: media.videoWidth, height: media.videoHeight });
         entry.metadata &&= media.videoWidth === 320 && media.videoHeight === 240;
-        // 红蓝两帧的证据已取得后不再取像素，避免诊断持续触发原生视频到Canvas的读回。
-        // 这是一项采样干扰对照；元数据、时钟、原生暂停／恢复与错误检查继续执行。
-        if (media.readyState >= 2 && !(entry.red && entry.blue)) {
+        // 每种颜色确认后不重复读回；蓝帧窗口开始前只观察时钟，避免诊断自身阻塞UI。
+        // iPhone实测无必要的getImageData同步阻塞15001ms；原生暂停／恢复和错误断言继续执行。
+        const needsRed = !entry.red && entry.currentTime < resource.colorChangeAt - 0.25;
+        const needsBlue = !entry.blue && entry.currentTime > resource.colorChangeAt + 0.2;
+        if (media.readyState >= 2 && (needsRed || needsBlue)) {
           const sampling = entry.pixelSampling ??= { attempts: 0, maxDrawMs: 0, maxReadMs: 0, last: null };
           const sample = sampling.last = { at: Date.now(), mediaTime: entry.currentTime, drawMs: null, readMs: null, totalMs: null };
           const started = performance.now(); sampling.attempts++;

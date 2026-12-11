@@ -127,6 +127,21 @@ test('独立记录视频到Canvas绘制与像素读回耗时，不把延迟采�
   assert.deepEqual(h.latest().errors, []);
 });
 
+test('已确认红帧后等待蓝帧时间窗，不为相同颜色重复同步读回', async () => {
+  const h = harness('video'); await h.ready();
+  assert.equal(h.latest().cases.video.red, true);
+  assert.equal(h.pixelReads(), 1);
+  for (const time of [0.5, 1, 1.7, 1.9, 2, 2.1]) {
+    h.media.currentTime = time; h.setPixel([255, 0, 0, 255]);
+  }
+  await h.flush();
+  assert.equal(h.pixelReads(), 1);
+  assert.equal(h.latest().cases.video.currentTime, 2.1);
+  h.media.currentTime = 2.5; h.setPixel([31, 60, 248, 255]); await h.flush();
+  assert.equal(h.pixelReads(), 2);
+  assert.equal(h.latest().cases.video.blue, true);
+});
+
 test('重载诊断保留原调用及返回值，卸载恢复原方法', async () => {
   const h = harness('video'), original = h.media.load; await h.ready();
   assert.notEqual(h.media.load, original);
