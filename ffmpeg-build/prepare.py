@@ -136,7 +136,7 @@ def patch_context(context, lock):
     updated = replace_once(updated, "ARG EXTRA_CFLAGS", "ARG BUILD_JOBS=2\nENV BUILD_JOBS=$BUILD_JOBS\nENV EM_CORES=$BUILD_JOBS\nENV CMAKE_BUILD_PARALLEL_LEVEL=$BUILD_JOBS\nARG EXTRA_CFLAGS")
     # 清除镜像预编译Emscripten缓存，以锁定源码重建实际链接的系统库和SDL2。
     updated = replace_once(updated, "# Build x264", "RUN rm -rf /emsdk/upstream/emscripten\nCOPY vendor/emscripten /emsdk/upstream/emscripten\nCOPY vendor/sdl2 /vendor-sdl2\nENV EMCC_LOCAL_PORTS=sdl2=/vendor-sdl2\n\n# Build x264")
-    updated = replace_once(updated, "# Build x264", "COPY build/linghu-capture-build.sh /usr/local/bin/linghu-capture-build\nRUN printf 'int main(void) { return 0; }\\n' > /tmp/linghu-compiler-check.c && emcc /tmp/linghu-compiler-check.c -o /tmp/linghu-compiler-check.js\n\n# Build x264")
+    updated = replace_once(updated, "# Build x264", "COPY build/linghu-capture-build.sh /usr/local/bin/linghu-capture-build\nRUN printf 'int main(void) { return 0; }\\n' > /tmp/linghu-compiler-check.c && emcc $CFLAGS $LDFLAGS /tmp/linghu-compiler-check.c -o /tmp/linghu-compiler-check.js\n\n# Build x264")
     updated = updated.replace("RUN bash -x /src/build.sh", "RUN bash /usr/local/bin/linghu-capture-build /src/build.sh")
     by_repo = {source["repo"]: source for source in lock["sources"]}
     count = 0
@@ -160,7 +160,7 @@ def patch_context(context, lock):
     capture = """#!/usr/bin/env bash
 # 配置失败必须显示真实日志，不能将头文件探测失败当根因。
 if bash -x "$@"; then exit 0; fi
-find /src -type f \\( -name CMakeError.log -o -name config.log \\) -print -exec tail -n 160 {} \\;
+find /src -type f \\( -name CMakeError.log -o -name config.log \\) -print -exec cat {} \\;
 exit 1
 """
     write_patch(context / "build/linghu-capture-build.sh", "", capture)
