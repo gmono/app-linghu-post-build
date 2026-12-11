@@ -136,7 +136,7 @@ def patch_context(context, lock):
     updated = replace_once(updated, "ARG EXTRA_CFLAGS", "ARG BUILD_JOBS=2\nENV BUILD_JOBS=$BUILD_JOBS\nENV EM_CORES=$BUILD_JOBS\nENV CMAKE_BUILD_PARALLEL_LEVEL=$BUILD_JOBS\nARG EXTRA_CFLAGS")
     # 清除镜像预编译Emscripten缓存，以锁定源码重建实际链接的系统库和SDL2。
     updated = replace_once(updated, "# Build x264", "RUN rm -rf /emsdk/upstream/emscripten\nCOPY vendor/emscripten /emsdk/upstream/emscripten\nCOPY vendor/sdl2 /vendor-sdl2\nENV EMCC_LOCAL_PORTS=sdl2=/vendor-sdl2\n\n# Build x264")
-    updated = replace_once(updated, "# Build x264", "COPY build/linghu-install-build-npm.py /usr/local/bin/linghu-install-build-npm.py\nRUN cd /emsdk/upstream/emscripten && python3 /usr/local/bin/linghu-install-build-npm.py && npm ls --omit=dev --all --json > /tmp/linghu-build-npm-dependencies.json\n\n# Build x264")
+    updated = replace_once(updated, "# Build x264", "COPY build/linghu-install-build-npm.py /usr/local/bin/linghu-install-build-npm.py\nCOPY build/linghu-npm-evidence.py /usr/local/bin/linghu-npm-evidence.py\nRUN cd /emsdk/upstream/emscripten && python3 /usr/local/bin/linghu-install-build-npm.py && python3 /usr/local/bin/linghu-npm-evidence.py /tmp/linghu-build-npm-dependencies.json\n\n# Build x264")
     updated = replace_once(updated, "# Build x264", "COPY build/linghu-capture-build.sh /usr/local/bin/linghu-capture-build\nRUN printf 'int main(void) { return 0; }\\n' > /tmp/linghu-compiler-check.c && emcc $CFLAGS $LDFLAGS /tmp/linghu-compiler-check.c -o /tmp/linghu-compiler-check.js\n\n# Build x264")
     updated = updated.replace("RUN bash -x /src/build.sh", "RUN bash /usr/local/bin/linghu-capture-build /src/build.sh")
     by_repo = {source["repo"]: source for source in lock["sources"]}
@@ -166,6 +166,7 @@ exit 1
 """
     write_patch(context / "build/linghu-capture-build.sh", "", capture)
     write_patch(context / "build/linghu-install-build-npm.py", "", (RECIPE / "npm-install.py").read_text())
+    write_patch(context / "build/linghu-npm-evidence.py", "", (RECIPE / "npm-evidence.py").read_text())
     replacements = 0
     for script in sorted((context / "build").glob("*.sh")):
         before = script.read_text()

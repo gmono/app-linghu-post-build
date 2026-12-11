@@ -1,6 +1,7 @@
 """验证归档完整性及越界拒绝，避免源码包悄悄使用错误输入。"""
 import io
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import tarfile
@@ -15,6 +16,38 @@ from prepare import digest, source_archive, unpack
 spec = importlib.util.spec_from_file_location("npm_install", Path(__file__).with_name("npm-install.py"))
 npm_install = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(npm_install)
+spec = importlib.util.spec_from_file_location("npm_evidence", Path(__file__).with_name("npm-evidence.py"))
+npm_evidence = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(npm_evidence)
+
+
+class NpmEvidenceTests(unittest.TestCase):
+    def fixture(self, root, version="8.7.1", missing=False):
+        packages = {"": {}, "node_modules/acorn": {"version": "8.7.1"},
+                    "node_modules/eslint": {"version": "8.16.0", "dev": True},
+                    "node_modules/foreign": {"version": "1.0.0", "optional": True, "os": ["darwin"]}}
+        (root / "package-lock.json").write_text(json.dumps({"lockfileVersion": 2, "packages": packages}))
+        if not missing:
+            target = root / "node_modules/acorn/package.json"
+            target.parent.mkdir(parents=True)
+            target.write_text(json.dumps({"name": "acorn", "version": version}))
+
+    def test_inventory_checks_actual_versions_without_requiring_omitted_dev_or_foreign(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            report = npm_evidence.inventory(root)
+            self.assertEqual(len(report["installed"]), 1)
+            self.assertEqual(report["installed"][0]["version"], "8.7.1")
+            self.assertEqual(report["omittedForeignOptional"], ["node_modules/foreign"])
+
+    def test_missing_or_wrong_version_production_module_fails(self):
+        for missing, version in ((True, "8.7.1"), (False, "9.0.0")):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                self.fixture(root, version, missing)
+                with self.assertRaisesRegex(ValueError, "生产依赖"):
+                    npm_evidence.inventory(root)
 
 
 class NpmInstallTests(unittest.TestCase):
