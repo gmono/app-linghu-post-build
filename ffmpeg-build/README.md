@@ -6,6 +6,8 @@
 
 `prepare.py`在独立空目录准备实际源码，拒绝哈希错误、路径越界及逃逸链接；zimg恢复其真实googletest子模块。生成的`upstream-build.patch`将16个远程Git来源换成本地锁定源码，并限定make并发。Emscripten源码及SDL2从锁定归档恢复，重建系统库，不沿用镜像中未知的预编译端口。系统构建工具包版本另记录，不声称整个环境逐字节可重复。
 
+Emscripten编译工具本身另按其原有package-lock.json执行`npm ci --omit=dev --ignore-scripts`，不能删除SDK目录后只恢复Git源码而漏掉优化器的acorn等依赖。网络重试固定5秒；实际Node／npm版本和工具依赖树另存于build-evidence。这些通用构建工具依赖不作为应用运行时包安装。
+
 Linux独立复验方式（目录必须由使用者显式指定，不能在系统盘无意新建缓存）：
 
 ```bash

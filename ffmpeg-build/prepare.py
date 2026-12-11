@@ -136,6 +136,7 @@ def patch_context(context, lock):
     updated = replace_once(updated, "ARG EXTRA_CFLAGS", "ARG BUILD_JOBS=2\nENV BUILD_JOBS=$BUILD_JOBS\nENV EM_CORES=$BUILD_JOBS\nENV CMAKE_BUILD_PARALLEL_LEVEL=$BUILD_JOBS\nARG EXTRA_CFLAGS")
     # 清除镜像预编译Emscripten缓存，以锁定源码重建实际链接的系统库和SDL2。
     updated = replace_once(updated, "# Build x264", "RUN rm -rf /emsdk/upstream/emscripten\nCOPY vendor/emscripten /emsdk/upstream/emscripten\nCOPY vendor/sdl2 /vendor-sdl2\nENV EMCC_LOCAL_PORTS=sdl2=/vendor-sdl2\n\n# Build x264")
+    updated = replace_once(updated, "# Build x264", "RUN cd /emsdk/upstream/emscripten && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --fetch-retries=2147483647 --fetch-retry-factor=1 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=5000 && npm ls --omit=dev --all --json > /tmp/linghu-build-npm-dependencies.json\n\n# Build x264")
     updated = replace_once(updated, "# Build x264", "COPY build/linghu-capture-build.sh /usr/local/bin/linghu-capture-build\nRUN printf 'int main(void) { return 0; }\\n' > /tmp/linghu-compiler-check.c && emcc $CFLAGS $LDFLAGS /tmp/linghu-compiler-check.c -o /tmp/linghu-compiler-check.js\n\n# Build x264")
     updated = updated.replace("RUN bash -x /src/build.sh", "RUN bash /usr/local/bin/linghu-capture-build /src/build.sh")
     by_repo = {source["repo"]: source for source in lock["sources"]}
@@ -152,7 +153,7 @@ def patch_context(context, lock):
     if count != 15:
         raise ValueError(f"预期替换15个上游ADD，实际{count}")
     updated = replace_once(updated, "RUN git clone --recursive -b $ZIMG_BRANCH https://github.com/sekrit-twc/zimg.git /src", "COPY vendor/zimg /src")
-    updated = replace_once(updated, "RUN embuilder build sdl2 sdl2-mt", "RUN embuilder build sdl2 sdl2-mt\nRUN mkdir -p /build-evidence && emcc --version > /build-evidence/emscripten.txt && dpkg-query -W > /build-evidence/build-packages.txt")
+    updated = replace_once(updated, "RUN embuilder build sdl2 sdl2-mt", "RUN embuilder build sdl2 sdl2-mt\nRUN mkdir -p /build-evidence && emcc --version > /build-evidence/emscripten.txt && dpkg-query -W > /build-evidence/build-packages.txt && cp /tmp/linghu-build-npm-dependencies.json /build-evidence/npm-dependencies.json && node --version > /build-evidence/node.txt && npm --version >> /build-evidence/node.txt")
     updated = replace_once(updated, "COPY --from=ffmpeg-wasm-builder /src/dist /dist", "COPY --from=ffmpeg-wasm-builder /src/dist /dist\nCOPY --from=ffmpeg-wasm-builder /build-evidence /build-evidence")
     if re.search(r"^(ADD https?://|RUN git clone)", updated, flags=re.M):
         raise ValueError("配方仍有未锁定的远程源码")
