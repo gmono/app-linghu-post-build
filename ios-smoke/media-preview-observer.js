@@ -119,14 +119,26 @@
         // 红蓝两帧的证据已取得后不再取像素，避免诊断持续触发原生视频到Canvas的读回。
         // 这是一项采样干扰对照；元数据、时钟、原生暂停／恢复与错误检查继续执行。
         if (media.readyState >= 2 && !(entry.red && entry.blue)) {
+          const sampling = entry.pixelSampling ??= { attempts: 0, maxDrawMs: 0, maxReadMs: 0, last: null };
+          const sample = sampling.last = { at: Date.now(), mediaTime: entry.currentTime, drawMs: null, readMs: null, totalMs: null };
+          const started = performance.now(); sampling.attempts++;
           try {
             context.drawImage(media, 0, 0, 1, 1);
+            sample.drawMs = performance.now() - started;
+            const readStarted = performance.now();
             const pixel = [...context.getImageData(0, 0, 1, 1).data];
+            sample.readMs = performance.now() - readStarted;
             entry.pixel = pixel;
             // AVFoundation H264实测蓝色为[31,60,248]；验证主色差，仍拒绝灰色或其他颜色。
             if (media.currentTime < resource.colorChangeAt - 0.25 && pixel[0] > 180 && pixel[0] - Math.max(pixel[1], pixel[2]) > 140) entry.red = true;
             if (media.currentTime > resource.colorChangeAt + 0.2 && pixel[2] > 180 && pixel[2] - Math.max(pixel[0], pixel[1]) > 140) entry.blue = true;
           } catch (error) { fail(error); clearInterval(timer); }
+          finally {
+            sample.totalMs = performance.now() - started;
+            sampling.maxDrawMs = Math.max(sampling.maxDrawMs, sample.drawMs ?? 0);
+            sampling.maxReadMs = Math.max(sampling.maxReadMs, sample.readMs ?? 0);
+            if (sample.totalMs >= 1000) entry.events.push({ type: 'slow-pixel-sample', ...sample });
+          }
         }
       }
       entry.completed = entry.metadata && entry.pausedStable && entry.resumed && entry.trusted === true && entry.currentTime > 2.3 && entry.error === null && (resource.kind === 'audio' || entry.red && entry.blue);

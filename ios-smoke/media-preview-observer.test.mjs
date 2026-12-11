@@ -7,6 +7,7 @@ import fs from 'node:fs';
 function harness(kind = 'audio') {
   const reports = [], timers = new Map();
   let nextTimer = 0, mutation, visible = false, pixel = [255, 0, 0, 255], rejectPlay, loads = 0, pixelReads = 0;
+  let monotonic = 0, drawMs = 0, readMs = 0;
   const uri = 'store://11111111-1111-4111-8111-111111111111';
   const fixture = { uri, name: 'fixture', kind, duration: 4, colorChangeAt: 2 };
   const button = { style: {}, setAttribute() {}, remove() { this.removed = true; } };
@@ -23,11 +24,11 @@ function harness(kind = 'audio') {
     documentElement: {},
     querySelector: selector => selector.startsWith('input') ? {} : selector.includes('audio') && visible ? media : null,
     querySelectorAll: () => [row],
-    createElement: tag => tag === 'button' ? button : { getContext: () => ({ drawImage() {}, getImageData: () => { pixelReads++; return { data: pixel }; } }) },
+    createElement: tag => tag === 'button' ? button : { getContext: () => ({ drawImage() { monotonic += drawMs; }, getImageData: () => { monotonic += readMs; pixelReads++; return { data: pixel }; } }) },
   });
   const context = {
     window: {}, document, location: { pathname: '/resources' }, crypto: { randomUUID: () => 'probe' },
-    DataTransfer: class { files = []; }, AbortSignal, Event,
+    DataTransfer: class { files = []; }, AbortSignal, Event, performance: { now: () => monotonic },
     fetch: async (url, options) => {
       if (url.endsWith('/events')) reports.push(JSON.parse(options.body));
       return { ok: true, json: async () => [fixture] };
@@ -48,6 +49,7 @@ function harness(kind = 'audio') {
     latest: () => reports.at(-1),
     loads: () => loads,
     pixelReads: () => pixelReads,
+    setSampleCost(draw, read) { drawMs = draw; readMs = read; },
     setPixel(value) { pixel = value; for (const callback of [...timers.values()]) callback(); },
   };
 }
@@ -107,6 +109,22 @@ test('已验证红蓝帧后停止重复取像素，媒体进度及错误仍持�
   assert.equal(h.latest().cases.video.error, 4);
   assert.equal(h.latest().errors.length, 1);
   assert.equal(h.pixelReads(), 2);
+});
+
+test('独立记录视频到Canvas绘制与像素读回耗时，不把延迟采样伪装为播放失败', async () => {
+  const h = harness('video'); await h.ready();
+  h.setSampleCost(15000, 7);
+  h.media.currentTime = 2.5; h.setPixel([31, 60, 248, 255]); await h.flush();
+  const entry = h.latest().cases.video;
+  assert.equal(entry.pixelSampling.attempts, 2);
+  assert.equal(entry.pixelSampling.last.drawMs, 15000);
+  assert.equal(entry.pixelSampling.last.readMs, 7);
+  assert.equal(entry.pixelSampling.last.mediaTime, 2.5);
+  assert.equal(entry.pixelSampling.maxDrawMs, 15000);
+  assert.equal(entry.pixelSampling.maxReadMs, 7);
+  assert.equal(entry.events.filter(event => event.type === 'slow-pixel-sample').length, 1);
+  assert.equal(entry.blue, true);
+  assert.deepEqual(h.latest().errors, []);
 });
 
 test('重载诊断保留原调用及返回值，卸载恢复原方法', async () => {
