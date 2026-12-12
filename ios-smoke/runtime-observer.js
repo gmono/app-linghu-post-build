@@ -67,10 +67,12 @@
     const ionicConfig = window.Ionic?.config;
     const keyboardConfig = Object.fromEntries(['inputShims','scrollAssist','scrollPadding','hideCaretOnScroll','inputBlurring'].map(key => [key, typeof ionicConfig?.getBoolean === 'function' ? ionicConfig.getBoolean(key) : ionicConfig?.[key]]));
     if (Object.values(keyboardConfig).some(value => value !== false)) throw Error('Ionic默认键盘补偿未全部关闭');
-    const builtin = before.providers.find(provider => provider.id === 'codex-default');
+    const candidates = before.providers.filter(provider => provider.selectionOnly === true && provider.name === '测试时默认提供商');
+    const builtin = candidates.length === 1 ? candidates[0] : null;
     // 会话模型选择需要公开默认模型ID；仍严格禁止endpoint／key等私有字段。
-    if (!builtin || builtin.name !== '测试时默认提供商' || builtin.selectionOnly !== true || typeof builtin.defaultModelId !== 'string' || !builtin.defaultModelId.trim() || Object.keys(builtin).sort().join(',') !== 'defaultModelId,id,name,selectionOnly') throw Error('内置提供商缺少默认模型ID、只选标记或暴露了私有字段');
-    for (const [operation, value] of [['remove', {id:'codex-default'}], ['save', {id:'codex-default',name:'禁止覆盖',endpoint:'http://127.0.0.1:9394/v1',apiKey:'fixture-only',model:'fixture-only',reasoningEffort:'low'}]]) {
+    const publicFields = new Set(['defaultModelId','enabled','id','name','selectionOnly']);
+    if (!builtin || typeof builtin.id !== 'string' || !builtin.id.trim() || typeof builtin.defaultModelId !== 'string' || !builtin.defaultModelId.trim() || ('enabled' in builtin && builtin.enabled !== true) || Object.keys(builtin).some(key => !publicFields.has(key))) throw Error('内置提供商缺少默认模型ID、只选标记或暴露了私有字段');
+    for (const [operation, value] of [['remove', {id:builtin.id}], ['save', {id:builtin.id,name:'禁止覆盖',endpoint:'http://127.0.0.1:9394/v1',apiKey:'fixture-only',model:'fixture-only',reasoningEffort:'low'}]]) {
       let rejected = false;
       try { await invoke('plugin:agent|providers', {operation, value}); } catch { rejected = true; }
       if (!rejected) throw Error('内置默认提供商未拒绝修改或删除');
