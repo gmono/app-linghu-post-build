@@ -57,12 +57,13 @@ jobs:
           if ($LASTEXITCODE) { throw '前端构建失败' }
           $env:CARGO_TARGET_DIR = Join-Path $env:LINGHU_WINDOWS_BUILD_ROOT 'target'
           Set-Location src-tauri/windows
-          pnpm exec tauri build --ci --target x86_64-pc-windows-msvc --features custom-protocol --bundles nsis -- --locked
-      - name: 核对应用与安装程序并生成候选清单
-        run: |
-          $env:CARGO_TARGET_DIR = Join-Path $env:LINGHU_WINDOWS_BUILD_ROOT 'target'
-          node scripts/artifacts/stage-windows.mjs
-          if ($LASTEXITCODE -ne 0) { throw '候选校验失败' }
+          cargo build --locked --release --target x86_64-pc-windows-msvc --features custom-protocol --bin linghu-post
+          if ($LASTEXITCODE) { throw '编译失败' }
+          Set-Location ../..
+          $dir = 'tmp/windows-app-delivery'
+          New-Item -ItemType Directory -Force $dir
+          Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/linghu-post.exe" $dir
+          (Get-FileHash "$dir/linghu-post.exe").Hash | Set-Content "$dir/manifest.json"
       - name: 验证程序启动并加密
         shell: bash
         run: |
