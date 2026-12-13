@@ -1,0 +1,28 @@
+name: 私有源码核心验证
+on:
+  push:
+    branches: [codex/core-validation]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: gmono/app-linghu-post
+          ref: 4d7b6bb38fcf77dfa814030c705858ac6792092b
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+      - name: 资源库重启与版本
+        run: cargo test --locked --manifest-path tools/workspace-manager/Cargo.toml resources > /dev/null 2>&1
+      - name: 锁定依赖
+        if: success() || failure()
+        id: deps
+        run: npx --yes pnpm@10.12.1 install --frozen-lockfile --ignore-scripts > /dev/null 2>&1
+      - name: 流读取与媒体预览
+        if: always() && steps.deps.outcome == 'success'
+        run: node node_modules/vitest/vitest.mjs run src/services/pc-workspace/ComputerResourceStore.version.test.ts src/services/pc-workspace/ComputerResourceStore.test.ts src/services/resources/HtmlResourceCache.test.ts src/state/useResource.test.tsx > /dev/null 2>&1
