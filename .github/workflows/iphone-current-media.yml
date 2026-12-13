@@ -1,0 +1,144 @@
+name: iPhone 当前源码媒体预览专项
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 私有主仓库中待验证的完整提交 SHA
+        type: string
+        required: true
+        default: ec71ad58ee8a6c6b8c4ae36d8405af6cc4d9dcb1
+
+permissions:
+  contents: read
+
+jobs:
+  media:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      SOURCE_REF: ${{ inputs.source_ref }}
+    defaults:
+      run:
+        working-directory: source
+        shell: bash
+    steps:
+      - name: 校验源码提交
+        working-directory: ${{ github.workspace }}
+        run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          show-progress: false
+          path: build-tools
+      - name: 只读取得待验证的私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ inputs.source_ref }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 固定 Xcode 并构建同源码 iPhone 模拟器应用
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          test "$(xcodebuild -version | head -n 1)" = 'Xcode 16.4'
+          mkdir -p tmp/current-iphone-media tmp/media-fixtures tmp/result
+          git rev-parse HEAD > tmp/current-iphone-media/source-commit.txt
+          test "$(cat tmp/current-iphone-media/source-commit.txt)" = "$SOURCE_REF"
+          report="$PWD/tmp/current-iphone-media"
+          backup="$RUNNER_TEMP/linghu-current-media-frozen.tar"
+          git ls-files -z -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows > "$RUNNER_TEMP/linghu-current-media-frozen-paths"
+          tar --null -T "$RUNNER_TEMP/linghu-current-media-frozen-paths" -cf "$backup"
+          trap 'tar -xf "$backup"' EXIT
+          node scripts/check-xcode-format.mjs
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const file='src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj';
+          const text=fs.readFileSync(file,'utf8');
+          if(!text.includes('SDKROOT = iphoneos;'))throw Error('冻结SDK配置与已验证基线不一致');
+          fs.writeFileSync(file,text.replaceAll('SDKROOT = iphoneos;','SDKROOT = iphonesimulator;'));
+          fs.writeFileSync('tmp/current-iphone-media/diagnostic-config.json',JSON.stringify({build:{beforeBuildCommand:'pnpm build && node ../build-tools/ios-smoke/instrument-runtime.mjs dist'}}));
+          NODE
+          pnpm exec tauri ios build --ci --no-sign --target x86_64 --config "$report/diagnostic-config.json"
+      - name: 确认 Apple 工程和既有管道已还原
+        run: git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows
+      - name: 准备隔离媒体诊断副本和 iPhone 模拟器
+        run: |
+          set -euo pipefail
+          xcrun --sdk iphonesimulator clang -arch x86_64 -mios-simulator-version-min=15.0 -fobjc-arc -fblocks -dynamiclib -framework UIKit -framework WebKit ../build-tools/ios-smoke/input-event-probe.m -o tmp/input-event-probe.dylib
+          swift ../build-tools/ios-smoke/media-fixture.swift "$PWD/tmp/media-fixtures"
+          device=$(xcrun simctl list devices available -j | ruby -rjson -e 'd=JSON.parse(STDIN.read)["devices"].values.flatten.find{|x|x["isAvailable"]&&x["name"]=="iPhone 16 Pro"};abort "缺少iPhone 16 Pro模拟器" unless d;puts d["udid"]')
+          echo "IPHONE_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          app=$(find src-tauri/gen/apple/build -maxdepth 4 -name '*.app' -type d | while read -r candidate; do /usr/libexec/PlistBuddy -c 'Print DTPlatformName' "$candidate/Info.plist" 2>/dev/null | grep -qx iphonesimulator && { echo "$candidate"; break; } || true; done)
+          test -n "$app"
+          mkdir -p tmp/LinghuPost.app
+          cp -R "$app" tmp/LinghuPost.app
+          app="$PWD/tmp/LinghuPost.app"
+          old=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          mv "$app/$old" "$app/LinghuPost"
+          /usr/libexec/PlistBuddy -c 'Set CFBundleExecutable LinghuPost' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set CFBundleName LinghuPost' "$app/Info.plist"
+          for pair in 'NSMicrophoneUsageDescription|按住说话时使用麦克风。' 'NSSpeechRecognitionUsageDescription|使用系统语音识别。'; do
+            key=${pair%%|*}; value=${pair#*|}
+            /usr/libexec/PlistBuddy -c "Add $key string $value" "$app/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set $key $value" "$app/Info.plist"
+          done
+          cp tmp/input-event-probe.dylib "$app/"
+          cp ../build-tools/ios-smoke/media-preview-observer.js "$app/input-event-observer.js"
+          codesign --force --sign - "$app/input-event-probe.dylib"
+          codesign --force --sign - "$app"
+          xcrun simctl install "$device" "$app"
+      - name: 启动媒体夹具接收器
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          node build-tools/ios-smoke/media-preview-sink.mjs "$PWD/source/tmp/media-fixtures" "$PWD/source/tmp/result/media-events.jsonl" > source/tmp/result/media-sink.log 2>&1 &
+          for attempt in {1..30}; do curl --fail --silent http://127.0.0.1:9396/status >/dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: 运行 iPhone 原生媒体导入、重启、播放暂停恢复和解码检查
+        working-directory: ${{ github.workspace }}/source
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          bash ../build-tools/ios-smoke/prepare-xcodegen.sh
+          cp ../build-tools/ios-smoke/Host.swift ../build-tools/ios-smoke/project.yml tmp/current-iphone-media/
+          cp ../build-tools/ios-smoke/MediaPreviewProbe.swift tmp/current-iphone-media/IphoneUITests.swift
+          xcodegen generate --spec tmp/current-iphone-media/project.yml --project tmp/current-iphone-media
+          node scripts/check-xcode-format.mjs tmp/current-iphone-media/LinghuIphoneSmoke.xcodeproj/project.pbxproj
+          xcodebuild test -project tmp/current-iphone-media/LinghuIphoneSmoke.xcodeproj -scheme LinghuIphoneSmoke -destination "platform=iOS Simulator,id=$IPHONE_DEVICE" -derivedDataPath "$RUNNER_TEMP/linghu-current-media-ui" -resultBundlePath "$PWD/tmp/current-iphone-media/UI.xcresult" CODE_SIGN_IDENTITY=- | tee tmp/current-iphone-media/xctest.log
+      - name: 保存同源码媒体证据
+        if: always()
+        working-directory: ${{ github.workspace }}/source
+        run: |
+          curl --fail --silent --max-time 10 http://127.0.0.1:9396/status > tmp/current-iphone-media/media-status.json || true
+          cp tmp/media-fixtures/manifest.json tmp/current-iphone-media/fixture-manifest.json || true
+          if [[ -d tmp/current-iphone-media/UI.xcresult ]]; then xcrun xcresulttool export attachments --path tmp/current-iphone-media/UI.xcresult --output-path tmp/current-iphone-media/screenshots; fi
+          git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-current-source-media
+          path: |
+            source/tmp/current-iphone-media/*.txt
+            source/tmp/current-iphone-media/*.json
+            source/tmp/current-iphone-media/*.jsonl
+            source/tmp/current-iphone-media/*.log
+            source/tmp/current-iphone-media/screenshots/
+          if-no-files-found: error
+          retention-days: 7
