@@ -1,0 +1,113 @@
+name: Windows发文助手独立宿主构建
+
+on:
+  push:
+    branches: [codex/windows-r52]
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-app-8db08d1d6b2a5ca63ab6ab8bc3790b46ac52a3c7
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      SOURCE_REF: 8db08d1d6b2a5ca63ab6ab8bc3790b46ac52a3c7
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '4'
+    defaults:
+      run:
+        working-directory: source
+        shell: pwsh
+    steps:
+      - name: 校验完整源码引用
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ($env:SOURCE_REF -cnotmatch '^[0-9a-f]{40}$') { throw '必须使用完整源码SHA' }
+      - name: 只读取得指定私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 核对用户指定的 r52 候选源码
+        run: |
+          if ((git rev-parse HEAD) -cne $env:SOURCE_REF) { throw '源码SHA不匹配' }
+          "LINGHU_WINDOWS_BUILD_ROOT=$env:RUNNER_TEMP/linghu-windows-app" >> $env:GITHUB_ENV
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit:git
+      - name: 编译 Windows x64 验证版
+        run: |
+          pnpm build
+          if ($LASTEXITCODE) { throw '前端构建失败' }
+          $env:CARGO_TARGET_DIR = Join-Path $env:LINGHU_WINDOWS_BUILD_ROOT 'target'
+          Set-Location src-tauri/windows
+          pnpm exec tauri build --ci --target x86_64-pc-windows-msvc --features custom-protocol --bundles nsis -- --locked
+      - name: 核对应用与安装程序并生成候选清单
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:LINGHU_WINDOWS_BUILD_ROOT 'target'
+          node scripts/artifacts/stage-windows.mjs
+          if ($LASTEXITCODE -ne 0) { throw '候选校验失败' }
+      - name: 验证程序启动并加密
+        shell: bash
+        run: |
+          set -eu
+          cd tmp/windows-app-delivery
+          ./linghu-post.exe &
+          pid=$!
+          sleep 12
+          kill -0 "$pid"
+          kill "$pid"
+          cat > public.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEBzCCAm+gAwIBAgIUfchgfZfcQr1lkD8DjklOLKclWLMwDQYJKoZIhvcNAQEL
+          BQAwEzERMA8GA1UEAwwIZGVsaXZlcnkwHhcNMjYxMjEzMTA1MzU1WhcNMjcwMTEy
+          MTA1MzU1WjATMREwDwYDVQQDDAhkZWxpdmVyeTCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAKD6w6s+xo9EaVvCHQ/FAPLI1/H6tEPZ66HU9BcbB7rNfSO1
+          7mAsDz3HbFUZKPRz0PYgJ5msxfoPl/MkFLoiV/1U6xn0c2Yy8DU7TQvE5Hs47wNC
+          1vhst1Stxw/jXo02mPUUylfBzPeFynM+Qo8hpd5Nl4x4cEg0ZoUS71VQf749+acg
+          9C2PtooSXLcHNWX/w3W5sNawPodOol90ZX3F+lNXFqsCWwRrMtzA/m+oPN8ByhOQ
+          7RnQBhGaP8UQ4XrqTGd2/48AnxJrZPhUdakfSGOxSYxKPtOI3QNNpvEwFphRMBmI
+          USfLJqIK9+E5qvfqiAeDuaeHMNFQOC4nrlia2cuZGehB53TRWTgEBWOcs3Bl3yNy
+          Dy9rbGv2QaX0G/pyi76px1q+eNjLUY3biFki4BnyPiEgiwIJffkRKFO7JDGaHHcR
+          kwn41wAweqlCkjEaL4nMScsEqaMKWRAXm4NcEC8nRTUFGqdvh1jw5Vk4wE0hatZW
+          zTEBPJJBRMCtHQBUYQIDAQABo1MwUTAdBgNVHQ4EFgQUUkQPUP+pZFVjeAxQgGpt
+          FIrWqQMwHwYDVR0jBBgwFoAUUkQPUP+pZFVjeAxQgGptFIrWqQMwDwYDVR0TAQH/
+          BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAOwccuXz4E1f60ZAWTQAZ1IuxHJCx
+          NjUgQE/A5f1t88Wa+HDTEGOT8wJnAVYBUBO3q2uUQqC7o2Gfd2+mGr6togn7eAEu
+          U+TaNHxEh8I7+JVWgoXXXElkc62FQGm+XXQQsOx/pXJtsd5MeGVlWSSfVBgnuAi3
+          owptWCsCLlzuF1ypG5v5AKCKc1Zm0yT3B0wuNcGrVCWkB3bTWkOXTbTAseIazzYf
+          qFqr3v16ulRSCvKZJyheaSS9hcP57C5kZ0jvFX9TKjHUNdw5SuTckuxv5kilUE6m
+          zZFiEFPGckt4m4BuhW09Bl6Mo1IXHG7dduifFw5FNn9ZL/nqgaZdXKYg1tKtIC0W
+          XEwOoxE6oOv97KOoLy8DQagnf4RddslGbAJCuq9cAZ/UibOuhohokYAMEOiNVJ38
+          SW4aq78dl3vFhFewtSvCbFxaL9PcZozj5LWNEhjqI1pPS01J+3fEg2uPqUQk2ONz
+          SfVv5kBXceVHj0XXAV7jU2ILAt0L31bsmEbf
+          -----END CERTIFICATE-----
+          CERT
+          for app in *.exe; do
+            openssl cms -encrypt -binary -aes256 -outform DER -in "$app" -out "$app.cms" public.pem
+          done
+      - name: 保存加密候选及核对清单
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app-x86_64-8db08d1d6b2a5ca63ab6ab8bc3790b46ac52a3c7
+          path: |
+            source/tmp/windows-app-delivery/*.cms
+            source/tmp/windows-app-delivery/manifest.json
+          if-no-files-found: error
+          retention-days: 7
