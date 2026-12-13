@@ -8,9 +8,15 @@ on:
         type: string
         required: true
         default: ec71ad58ee8a6c6b8c4ae36d8405af6cc4d9dcb1
+      simulator_run:
+        description: 同源码模拟器程序工件运行编号；留空则本次编译
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   media:
@@ -20,6 +26,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       SOURCE_REF: ${{ inputs.source_ref }}
+      SIMULATOR_RUN: ${{ inputs.simulator_run }}
+      GH_TOKEN: ${{ github.token }}
     defaults:
       run:
         working-directory: source
@@ -27,7 +35,7 @@ jobs:
     steps:
       - name: 校验源码提交
         working-directory: ${{ github.workspace }}
-        run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+        run: '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] && [[ -z "$SIMULATOR_RUN" || "$SIMULATOR_RUN" =~ ^[0-9]+$ ]]'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -53,6 +61,7 @@ jobs:
           cache-dependency-path: source/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - name: 固定 Xcode 并构建同源码 iPhone 模拟器应用
+        if: inputs.simulator_run == ''
         run: |
           set -euo pipefail
           sudo xcode-select --switch "$DEVELOPER_DIR"
@@ -76,40 +85,85 @@ jobs:
           NODE
           pnpm exec tauri ios build --ci --no-sign --target x86_64 --config "$report/diagnostic-config.json"
       - name: 确认 Apple 工程和既有管道已还原
+        if: inputs.simulator_run == ''
         run: git diff --exit-code -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json .github/workflows
       - name: 准备隔离媒体诊断副本和 iPhone 模拟器
         run: |
           set -euo pipefail
+          mkdir -p tmp/current-iphone-media tmp/media-fixtures tmp/result
+          git rev-parse HEAD > tmp/current-iphone-media/source-commit.txt
+          test "$(cat tmp/current-iphone-media/source-commit.txt)" = "$SOURCE_REF"
           xcrun --sdk iphonesimulator clang -arch x86_64 -mios-simulator-version-min=15.0 -fobjc-arc -fblocks -dynamiclib -framework UIKit -framework WebKit ../build-tools/ios-smoke/input-event-probe.m -o tmp/input-event-probe.dylib
           swift ../build-tools/ios-smoke/media-fixture.swift "$PWD/tmp/media-fixtures"
           device=$(xcrun simctl list devices available -j | ruby -rjson -e 'd=JSON.parse(STDIN.read)["devices"].values.flatten.find{|x|x["isAvailable"]&&x["name"]=="iPhone 16 Pro"};abort "缺少iPhone 16 Pro模拟器" unless d;puts d["udid"]')
           echo "IPHONE_DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
-          app=''
-          while IFS= read -r candidate; do
-            plist="$candidate/Info.plist"
-            [[ -f "$plist" ]] || continue
-            platform=$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$plist" 2>/dev/null || true)
-            bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)
-            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null || true)
-            if [[ "$platform" == iphonesimulator && "$bundle" == com.linghu.post && -n "$executable" && -f "$candidate/$executable" ]]; then
-              app="$candidate"
-              break
+          if [[ -n "$SIMULATOR_RUN" ]]; then
+            gh run download "$SIMULATOR_RUN" --repo "$GITHUB_REPOSITORY" --name iphone-simulator-program --dir tmp/current-iphone-media/program
+            node --input-type=module <<'NODE'
+            import fs from 'node:fs';
+            import crypto from 'node:crypto';
+            const root='tmp/current-iphone-media/program';
+            const manifest=JSON.parse(fs.readFileSync(root+'/manifest.json','utf8'));
+            if(manifest.sourceCommit!==process.env.SOURCE_REF||manifest.instrumented!==true||manifest.file!=='simulator-app.zip')throw Error('复用的模拟器程序与目标源码不匹配');
+            const bytes=fs.readFileSync(root+'/'+manifest.file);
+            if(crypto.createHash('sha256').update(bytes).digest('hex')!==manifest.sha256)throw Error('复用的模拟器程序SHA不匹配');
+            NODE
+            ditto -x -k tmp/current-iphone-media/program/simulator-app.zip tmp
+            mv tmp/linghu-post-iphone-media.app tmp/LinghuPost.app
+          else
+            app=''
+            while IFS= read -r candidate; do
+              plist="$candidate/Info.plist"
+              [[ -f "$plist" ]] || continue
+              platform=$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$plist" 2>/dev/null || true)
+              bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)
+              executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null || true)
+              if [[ "$platform" == iphonesimulator && "$bundle" == com.linghu.post && -n "$executable" && -f "$candidate/$executable" ]]; then
+                app="$candidate"
+                break
+              fi
+            done < <(find src-tauri/gen/apple/build -maxdepth 6 -name '*.app' -type d -print)
+            if [[ -z "$app" ]]; then
+              find src-tauri/gen/apple/build -maxdepth 6 -name Info.plist -print
+              exit 1
             fi
-          done < <(find src-tauri/gen/apple/build -maxdepth 6 -name '*.app' -type d -print)
-          if [[ -z "$app" ]]; then
-            find src-tauri/gen/apple/build -maxdepth 6 -name Info.plist -print
-            exit 1
+            rm -rf tmp/LinghuPost.app
+            cp -R "$app" tmp/LinghuPost.app
+            app="$PWD/tmp/LinghuPost.app"
+            cp tmp/input-event-probe.dylib "$app/"
+            cp ../build-tools/ios-smoke/media-preview-observer.js "$app/input-event-observer.js"
+            codesign --force --sign - "$app/input-event-probe.dylib"
+            codesign --force --sign - "$app"
+            mkdir -p tmp/current-iphone-media/program
+            rm -rf tmp/linghu-post-iphone-media.app
+            ditto "$app" tmp/linghu-post-iphone-media.app
+            ditto -c -k --keepParent tmp/linghu-post-iphone-media.app tmp/current-iphone-media/program/simulator-app.zip
+            node --input-type=module <<'NODE'
+            import fs from 'node:fs';
+            import crypto from 'node:crypto';
+            const file='tmp/current-iphone-media/program/simulator-app.zip';
+            fs.writeFileSync('tmp/current-iphone-media/program/manifest.json', JSON.stringify({
+              sourceCommit: fs.readFileSync('tmp/current-iphone-media/source-commit.txt', 'utf8').trim(),
+              instrumented: true,
+              file: 'simulator-app.zip',
+              sha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+            }, null, 2));
+            NODE
           fi
-          mkdir -p tmp/LinghuPost.app
-          cp -R "$app" tmp/LinghuPost.app
-          app="$PWD/tmp/LinghuPost.app"
-          cp tmp/input-event-probe.dylib "$app/"
-          cp ../build-tools/ios-smoke/media-preview-observer.js "$app/input-event-observer.js"
-          codesign --force --sign - "$app/input-event-probe.dylib"
-          codesign --force --sign - "$app"
-          xcrun simctl install "$device" "$app"
+      - name: 保存可复用的同源码模拟器程序
+        if: inputs.simulator_run == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-simulator-program
+          path: source/tmp/current-iphone-media/program/
+          if-no-files-found: error
+          retention-days: 7
+      - name: 安装同源码媒体诊断应用
+        run: |
+          set -euo pipefail
+          xcrun simctl install "$IPHONE_DEVICE" "$PWD/tmp/LinghuPost.app"
       - name: 启动媒体夹具接收器
         working-directory: ${{ github.workspace }}
         run: |
