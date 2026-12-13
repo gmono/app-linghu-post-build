@@ -86,19 +86,25 @@ jobs:
           echo "IPHONE_DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
-          app=$(find src-tauri/gen/apple/build -maxdepth 4 -name '*.app' -type d | while read -r candidate; do /usr/libexec/PlistBuddy -c 'Print DTPlatformName' "$candidate/Info.plist" 2>/dev/null | grep -qx iphonesimulator && { echo "$candidate"; break; } || true; done)
-          test -n "$app"
+          app=''
+          while IFS= read -r candidate; do
+            plist="$candidate/Info.plist"
+            [[ -f "$plist" ]] || continue
+            platform=$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$plist" 2>/dev/null || true)
+            bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null || true)
+            if [[ "$platform" == iphonesimulator && "$bundle" == com.linghu.post && -n "$executable" && -f "$candidate/$executable" ]]; then
+              app="$candidate"
+              break
+            fi
+          done < <(find src-tauri/gen/apple/build -maxdepth 6 -name '*.app' -type d -print)
+          if [[ -z "$app" ]]; then
+            find src-tauri/gen/apple/build -maxdepth 6 -name Info.plist -print
+            exit 1
+          fi
           mkdir -p tmp/LinghuPost.app
           cp -R "$app" tmp/LinghuPost.app
           app="$PWD/tmp/LinghuPost.app"
-          old=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
-          mv "$app/$old" "$app/LinghuPost"
-          /usr/libexec/PlistBuddy -c 'Set CFBundleExecutable LinghuPost' "$app/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Set CFBundleName LinghuPost' "$app/Info.plist"
-          for pair in 'NSMicrophoneUsageDescription|按住说话时使用麦克风。' 'NSSpeechRecognitionUsageDescription|使用系统语音识别。'; do
-            key=${pair%%|*}; value=${pair#*|}
-            /usr/libexec/PlistBuddy -c "Add $key string $value" "$app/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set $key $value" "$app/Info.plist"
-          done
           cp tmp/input-event-probe.dylib "$app/"
           cp ../build-tools/ios-smoke/media-preview-observer.js "$app/input-event-observer.js"
           codesign --force --sign - "$app/input-event-probe.dylib"
