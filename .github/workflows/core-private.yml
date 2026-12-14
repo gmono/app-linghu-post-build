@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: gmono/app-linghu-post
-          ref: 44f434f1c4d38c2a175853aec34ec45216cc52a3
+          ref: 4a481ddfa69e06505f5ca43956c257b0b7c32c35
           ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
           persist-credentials: false
           show-progress: false
