@@ -13,10 +13,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: gmono/app-linghu-post
-          ref: a758bd8cb264759a9f15c0780cbd681ee81f85b1
+          ref: 14894dd09813ef01ce067463f416c78ad3a4ae45
           ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
           persist-credentials: false
           show-progress: false
+      - name: 设备与存储
+        if: success() || failure()
+        run: bash scripts/peer-check/verify.sh core > /dev/null 2>&1
       - name: 锁定依赖
         if: success() || failure()
         id: deps
@@ -27,3 +30,11 @@ jobs:
       - name: 类型检查
         if: always() && steps.deps.outcome == 'success'
         run: bash scripts/peer-check/verify.sh types > /dev/null 2>&1
+      - name: Linux 系统依赖
+        id: linux
+        if: success() || failure()
+        run: |
+          { sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev; } > /dev/null 2>&1
+      - name: Linux 宿主检查
+        if: always() && steps.linux.outcome == 'success'
+        run: bash scripts/peer-check/verify.sh host > /dev/null 2>&1
