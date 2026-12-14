@@ -13,11 +13,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: gmono/app-linghu-post
-          ref: 576baa18a22ae4a8a175369f79c2f91a1745d65f
+          ref: 7651f77ffcfaab7ff93dd3594a8057dd86caeb5d
           ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
           persist-credentials: false
           show-progress: false
+      - name: 三维验证依赖
+        id: native
+        run: bash scripts/peer-check/verify.sh studio-deps > /dev/null 2>&1
+      - name: 三维场景与渲染
+        if: steps.native.outcome == 'success'
+        run: bash scripts/peer-check/verify.sh studio > /dev/null 2>&1
       - name: 设备与存储
+        if: success() || failure()
         run: bash scripts/peer-check/verify.sh core > /dev/null 2>&1
       - name: 锁定依赖
         if: success() || failure()
