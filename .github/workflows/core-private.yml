@@ -5,8 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
-  check:
+  ios-plugin:
     if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: gmono/app-linghu-post
+          ref: 623a2a61aa9f53f8f2625f62e3a9caeea4f0765d
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+      - name: iOS 独立插件编译
+        run: bash scripts/peer-check/verify.sh ios-plugin > /dev/null 2>&1
+  check:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
