@@ -7,13 +7,15 @@ permissions:
 jobs:
   check:
     if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
-    runs-on: macos-15
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: gmono/app-linghu-post
-          ref: a6035c1d892c0825ed146bad0f4b63f50b5e946a
+          ref: 681892b354d6af14b037a14681881651fc2c1a8c
           ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
           persist-credentials: false
           show-progress: false
