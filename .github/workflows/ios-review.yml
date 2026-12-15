@@ -1,0 +1,34 @@
+name: iPhone 媒体验证
+on:
+  push:
+    branches: [codex/ios-review]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: gmono/app-linghu-post
+          ref: b027b1f236d31dc9c0dee0916dc2d9bbbb27a697
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+      - name: 准备测试副本
+        run: bash scripts/peer-check/ios/verify.sh prepare > "$RUNNER_TEMP/prepare.log" 2>&1
+      - name: 构建模拟器验证程序
+        run: bash scripts/peer-check/ios/verify.sh build > "$RUNNER_TEMP/build.log" 2>&1
+      - name: 安装到 iPhone 模拟器
+        run: bash scripts/peer-check/ios/verify.sh install > "$RUNNER_TEMP/install.log" 2>&1
+      - name: 检查媒体和画布
+        run: bash scripts/peer-check/ios/verify.sh check > "$RUNNER_TEMP/check.log" 2>&1
+      - name: 汇总验证状态
+        if: always()
+        run: |
+          bash scripts/peer-check/ios/verify.sh diagnose > /dev/null 2>&1
+          grep -E '^[a-z]+ \| (passed|failed|unavailable|no-adapter|未返回)$' "$RUNNER_TEMP/check.log" 2>/dev/null || true
+          cat "$GITHUB_STEP_SUMMARY"
+          git diff --quiet -- src-tauri/gen/apple src-tauri/tauri.ios.conf.json
