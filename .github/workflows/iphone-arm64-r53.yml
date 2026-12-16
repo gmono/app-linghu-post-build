@@ -1,0 +1,174 @@
+name: 灵狐 r53 iPhone 加密交付
+
+on:
+  push:
+    branches: [codex/iphone-r53]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-secure-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_REPOSITORY: gmono/app-linghu-post
+  SOURCE_REF: b041a3db659485a3cf472f9e59c2dc2673d2a846
+
+jobs:
+  frontend:
+    name: 私有源码前端检查
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: 校验源码引用
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: '[[ "$SOURCE_REF" == main || "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - name: 只读取得私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - name: 固定实际源码提交
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit:git
+      - run: node scripts/python/prepare-runtime.mjs > "$RUNNER_TEMP/packages.log" 2>&1
+      - name: 应用逻辑测试
+        run: pnpm exec vitest run > "$RUNNER_TEMP/unit.log" 2>&1
+      - name: 交付检查工具测试
+        run: node --test tests/*.test.mjs > "$RUNNER_TEMP/scripts.log" 2>&1
+      - run: pnpm lint > "$RUNNER_TEMP/lint.log" 2>&1
+      - run: pnpm build > "$RUNNER_TEMP/compile.log" 2>&1
+  iphone:
+    name: iPhone arm64 未签名 IPA
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: 只读取得已经检查的同一提交
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - name: 校验固定 Xcode 版本
+        run: |
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          version=$(xcodebuild -version)
+          test "${version%%$'\n'*}" = 'Xcode 16.4'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: 校验冻结工程格式与 plist
+        run: |
+          node scripts/check-xcode-format.mjs
+          plutil -lint src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj src-tauri/gen/apple/tauronic_iOS/Info.plist
+      - name: 构建 iPhone 真机未签名 IPA
+        run: pnpm exec tauri ios build --ci --no-sign --target aarch64 > "$RUNNER_TEMP/ios.log" 2>&1
+      - name: 核对真机架构并整理产物
+        env:
+          SOURCE_SHA: ${{ env.SOURCE_REF }}
+          PIPELINE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/check-xcode-format.mjs
+          ipa=$(find src-tauri -type f -name '*.ipa' -print -quit)
+          test -n "$ipa"
+          verify_dir="$RUNNER_TEMP/linghu-iphone-verify"
+          mkdir -p "$verify_dir" tmp/ci-delivery
+          unzip -q "$ipa" -d "$verify_dir"
+          app=$(find "$verify_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          platform=$(/usr/libexec/PlistBuddy -c 'Print DTPlatformName' "$app/Info.plist")
+          test "$platform" = iphoneos
+          lipo "$app/$executable" -verify_arch arm64
+          cp "$ipa" tmp/ci-delivery/linghu-post-iphone-arm64-unsigned.ipa
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          const file = 'linghu-post-iphone-arm64-unsigned.ipa';
+          const bytes = fs.readFileSync(`tmp/ci-delivery/${file}`);
+          const manifest = { sourceCommit: process.env.SOURCE_SHA, pipelineCommit: process.env.PIPELINE_SHA, target: 'aarch64-apple-ios', signed: false, file, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+          fs.writeFileSync('tmp/ci-delivery/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+          console.log(JSON.stringify(manifest));
+          NODE
+      - name: 加密交付文件
+        run: |
+          set -euo pipefail
+          cd tmp/ci-delivery
+          cat > "$RUNNER_TEMP/delivery.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEBzCCAm+gAwIBAgIUfchgfZfcQr1lkD8DjklOLKclWLMwDQYJKoZIhvcNAQEL
+          BQAwEzERMA8GA1UEAwwIZGVsaXZlcnkwHhcNMjYxMjEzMTA1MzU1WhcNMjcwMTEy
+          MTA1MzU1WjATMREwDwYDVQQDDAhkZWxpdmVyeTCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAKD6w6s+xo9EaVvCHQ/FAPLI1/H6tEPZ66HU9BcbB7rNfSO1
+          7mAsDz3HbFUZKPRz0PYgJ5msxfoPl/MkFLoiV/1U6xn0c2Yy8DU7TQvE5Hs47wNC
+          1vhst1Stxw/jXo02mPUUylfBzPeFynM+Qo8hpd5Nl4x4cEg0ZoUS71VQf749+acg
+          9C2PtooSXLcHNWX/w3W5sNawPodOol90ZX3F+lNXFqsCWwRrMtzA/m+oPN8ByhOQ
+          7RnQBhGaP8UQ4XrqTGd2/48AnxJrZPhUdakfSGOxSYxKPtOI3QNNpvEwFphRMBmI
+          USfLJqIK9+E5qvfqiAeDuaeHMNFQOC4nrlia2cuZGehB53TRWTgEBWOcs3Bl3yNy
+          Dy9rbGv2QaX0G/pyi76px1q+eNjLUY3biFki4BnyPiEgiwIJffkRKFO7JDGaHHcR
+          kwn41wAweqlCkjEaL4nMScsEqaMKWRAXm4NcEC8nRTUFGqdvh1jw5Vk4wE0hatZW
+          zTEBPJJBRMCtHQBUYQIDAQABo1MwUTAdBgNVHQ4EFgQUUkQPUP+pZFVjeAxQgGpt
+          FIrWqQMwHwYDVR0jBBgwFoAUUkQPUP+pZFVjeAxQgGptFIrWqQMwDwYDVR0TAQH/
+          BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAOwccuXz4E1f60ZAWTQAZ1IuxHJCx
+          NjUgQE/A5f1t88Wa+HDTEGOT8wJnAVYBUBO3q2uUQqC7o2Gfd2+mGr6togn7eAEu
+          U+TaNHxEh8I7+JVWgoXXXElkc62FQGm+XXQQsOx/pXJtsd5MeGVlWSSfVBgnuAi3
+          owptWCsCLlzuF1ypG5v5AKCKc1Zm0yT3B0wuNcGrVCWkB3bTWkOXTbTAseIazzYf
+          qFqr3v16ulRSCvKZJyheaSS9hcP57C5kZ0jvFX9TKjHUNdw5SuTckuxv5kilUE6m
+          zZFiEFPGckt4m4BuhW09Bl6Mo1IXHG7dduifFw5FNn9ZL/nqgaZdXKYg1tKtIC0W
+          XEwOoxE6oOv97KOoLy8DQagnf4RddslGbAJCuq9cAZ/UibOuhohokYAMEOiNVJ38
+          SW4aq78dl3vFhFewtSvCbFxaL9PcZozj5LWNEhjqI1pPS01J+3fEg2uPqUQk2ONz
+          SfVv5kBXceVHj0XXAV7jU2ILAt0L31bsmEbf
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -aes256 -binary -outform DER -in linghu-post-iphone-arm64-unsigned.ipa -out app.cms "$RUNNER_TEMP/delivery.pem"
+          rm linghu-post-iphone-arm64-unsigned.ipa
+      - name: 保存密文与清单
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-arm64-unsigned-${{ env.SOURCE_REF }}
+          path: |
+            source/tmp/ci-delivery/app.cms
+            source/tmp/ci-delivery/manifest.json
+          if-no-files-found: error
+          retention-days: 7
