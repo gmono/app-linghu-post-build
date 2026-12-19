@@ -13,7 +13,7 @@ concurrency:
 
 env:
   SOURCE_REPOSITORY: gmono/app-linghu-post
-  SOURCE_REF: b041a3db659485a3cf472f9e59c2dc2673d2a846
+  SOURCE_REF: ac58f7b87d8ee79762bc6967b88b843937734542
 
 jobs:
   frontend:
