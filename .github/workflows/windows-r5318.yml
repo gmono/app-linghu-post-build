@@ -80,7 +80,7 @@ jobs:
           bytes=$(stat -c%s linghu-post.exe)
           cat > manifest.json <<JSON
           {"sourceCommit":"$SOURCE_REF","release":"r53.18","target":"x86_64-pc-windows-msvc","bytes":$bytes,"sha256":"$sha","runtimeAliveSeconds":12,"runtimeVerified":true,"uiVerified":false,"codeSigned":false}
-JSON
+          JSON
           cat > public.pem <<'CERT'
           -----BEGIN CERTIFICATE-----
           MIIEBzCCAm+gAwIBAgIUfchgfZfcQr1lkD8DjklOLKclWLMwDQYJKoZIhvcNAQEL
