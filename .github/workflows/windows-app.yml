@@ -1,0 +1,96 @@
+name: Windows发文助手独立宿主构建
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 已完成全部计划的私有源码完整提交SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-app-${{ inputs.source_ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      SOURCE_REF: ${{ inputs.source_ref }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        working-directory: source
+        shell: pwsh
+    steps:
+      - name: 校验完整源码引用
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ($env:SOURCE_REF -cnotmatch '^[0-9a-f]{40}$') { throw '必须使用完整源码SHA' }
+      - name: 只读取得指定私有源码
+        uses: actions/checkout@v4
+        with:
+          repository: gmono/app-linghu-post
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 检查完成门槛与固定源码
+        run: |
+          if ((git rev-parse HEAD) -cne $env:SOURCE_REF) { throw '源码SHA不匹配' }
+          node scripts/release/check-plan.mjs
+          if ($LASTEXITCODE -ne 0) { throw '剩余计划未完成，禁止构建' }
+          "LINGHU_WINDOWS_BUILD_ROOT=$env:RUNNER_TEMP/linghu-windows-app" >> $env:GITHUB_ENV
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+          package_json_file: source/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit:git
+      - name: 执行源码与分层检查
+        run: |
+          pnpm exec tsc --noEmit
+          if ($LASTEXITCODE -ne 0) { throw '类型检查失败' }
+          pnpm lint
+          if ($LASTEXITCODE -ne 0) { throw '静态检查失败' }
+          node --test tests/*.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw '发布回归失败' }
+      - name: 构建真正的Windows应用及用户级安装程序
+        run: pnpm build:windows
+      - name: 核对应用与安装程序并生成候选清单
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:LINGHU_WINDOWS_BUILD_ROOT 'target'
+          node scripts/artifacts/stage-windows.mjs
+          if ($LASTEXITCODE -ne 0) { throw '候选校验失败' }
+      - name: 启动真实应用并通过WebView2 CDP截图验证与合成使用说明
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:LINGHU_WINDOWS_BUILD_ROOT 'target'
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/linghu-post.exe'
+          node scripts/windows/ci-docs.mjs --exe $exe --port 9222 --out tmp/windows-ci-docs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows实机界面截图验证失败' }
+      - name: 保存候选及核对清单
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app-x86_64-${{ inputs.source_ref }}
+          path: source/tmp/windows-app-delivery/
+          if-no-files-found: error
+          retention-days: 7
+      - name: 保存Windows实机截图与使用说明
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ci-screenshots-docs-${{ inputs.source_ref }}
+          path: source/tmp/windows-ci-docs/
+          if-no-files-found: warn
+          retention-days: 14
