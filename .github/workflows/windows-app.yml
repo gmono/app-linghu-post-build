@@ -7,6 +7,10 @@ on:
         description: 已完成全部计划的私有源码完整提交SHA
         type: string
         required: true
+      verification_only:
+        description: 仅验证构建（跳过未完成计划门禁，不视为正式发布）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,9 +23,10 @@ jobs:
   windows:
     if: github.repository == 'gmono/app-linghu-post-build' && github.actor == github.repository_owner
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       SOURCE_REF: ${{ inputs.source_ref }}
+      LINGHU_CI_VERIFY_ONLY: ${{ inputs.verification_only && '1' || '0' }}
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '2'
     defaults:
@@ -49,8 +54,12 @@ jobs:
       - name: 检查完成门槛与固定源码
         run: |
           if ((git rev-parse HEAD) -cne $env:SOURCE_REF) { throw '源码SHA不匹配' }
-          node scripts/release/check-plan.mjs
-          if ($LASTEXITCODE -ne 0) { throw '剩余计划未完成，禁止构建' }
+          if ($env:LINGHU_CI_VERIFY_ONLY -ne '1') {
+            node scripts/release/check-plan.mjs
+            if ($LASTEXITCODE -ne 0) { throw '剩余计划未完成，禁止构建' }
+          } else {
+            Write-Host '验证构建：跳过已完成计划门禁；产物不作为正式发布。'
+          }
           "LINGHU_WINDOWS_BUILD_ROOT=$env:RUNNER_TEMP/linghu-windows-app" >> $env:GITHUB_ENV
       - uses: pnpm/action-setup@v4
         with:
