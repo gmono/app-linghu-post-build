@@ -29,6 +29,7 @@ jobs:
       LINGHU_CI_VERIFY_ONLY: ${{ inputs.verification_only && '1' || '0' }}
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '2'
+      LINGHU_WINDOWS_CDP_PORT: '9222'
     defaults:
       run:
         working-directory: source
